@@ -32,6 +32,7 @@ RUN dnf install -y \
     pango \
     python3 \
     python3-pip \
+    redhat-rpm-config \
     ruby \
     ruby-devel \
     rubygems \
