@@ -37,6 +37,12 @@ MARKDOWN_PNG_DATA_URI_RE = re.compile(
     r"!\[(?P<alt>[^\]]*)\]\((?P<uri>data:image/png;base64,[A-Za-z0-9+/=\r\n]+)\)",
     re.IGNORECASE,
 )
+MARKDOWN_PNG_REFERENCE_DATA_URI_RE = re.compile(
+    r"^(?P<prefix>\[[^\]\r\n]+\]:[ \t]*)"
+    r"(?P<uri>data:image/png;base64,[A-Za-z0-9+/=]+)"
+    r"(?P<suffix>[ \t]*(?:[\"'(][^\r\n]*)?)$",
+    re.IGNORECASE | re.MULTILINE,
+)
 HTML_PNG_DATA_URI_RE = re.compile(
     r"(?P<prefix><img\b[^>]*\bsrc=)(?P<quote>[\"'])"
     r"(?P<uri>data:image/png;base64,[A-Za-z0-9+/=\r\n]+)"
@@ -75,10 +81,17 @@ def materialize_inline_png_images(content: str, temp_dir: Path) -> str:
         alt = match.group("alt")
         return f"![{alt}]({image_path})"
 
+    def replace_markdown_reference(match: re.Match[str]) -> str:
+        image_path = write_png(match.group("uri"))
+        return f"{match.group('prefix')}{image_path}{match.group('suffix')}"
+
     def replace_html_image(match: re.Match[str]) -> str:
         image_path = write_png(match.group("uri"))
         return f"{match.group('prefix')}{match.group('quote')}{image_path}{match.group('quote')}"
 
+    content = MARKDOWN_PNG_REFERENCE_DATA_URI_RE.sub(
+        replace_markdown_reference, content
+    )
     content = MARKDOWN_PNG_DATA_URI_RE.sub(replace_markdown_image, content)
     content = HTML_PNG_DATA_URI_RE.sub(replace_html_image, content)
     return content
@@ -264,7 +277,9 @@ def has_explicit_image_size(attrs: str) -> bool:
 
 
 def resolve_local_image_path(target: str, base_dir: Path) -> Path | None:
-    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", target):
+    if target.lower().startswith("data:") or re.match(
+        r"^[a-zA-Z][a-zA-Z0-9+.-]*://", target
+    ):
         return None
     candidate = Path(target)
     if not candidate.is_absolute():
