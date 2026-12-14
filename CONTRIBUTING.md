@@ -22,7 +22,7 @@ The release workflow follows the Core AI pipeline: `validate` -> `ci-required` -
 - `latest` is updated only if the source is still the tip of `main` and the version is the highest reserved release. Only then does CI contribute `ReporterImage` to the shared Operator PR `fix/components` → `main`. The updater preserves other pins and retries concurrent writes without force-push.
 - To resume a failed release, run the workflow manually on `main` with the original full merge SHA in `source`. Leaving it empty uses current `main`. The same source reuses its reserved version.
 
-Merge the shared updater into Operator `main` **before** enabling the service changes. Human approval belongs to the Operator PR; `pedroarraes` may approve other authors' PRs on either branch, without self-approval or bypass. The bot never approves, merges, or closes old individual PRs. Run the local checks documented in the README before opening a PR. OpenShift delivery remains separate and may follow an automatic OLM subscription.
+Merge the shared updater into Operator `main` **before** enabling the service changes. `pedroarraes` reviews and merges PRs manually on `develop` and `main`, including his own, once the required checks pass and the branch is up to date. No separate approval or bypass is used. The bot never approves, merges, or closes old individual PRs. Run the local checks documented in the README before opening a PR. OpenShift delivery remains separate and may follow an automatic OLM subscription.
 
 ## Commands
 
