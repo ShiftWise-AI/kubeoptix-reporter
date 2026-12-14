@@ -1,20 +1,56 @@
 # KubeOptix Reporter
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow and contribution process.
+> **One-line elevator pitch:** Store KubeOptix Markdown reports and render versioned, localized PDF documents from Configurations API metadata.
 
-KubeOptix Reporter is a FastAPI service that stores Markdown reports and generates ShiftWise AI PDF documents. It is designed to run as a non-root container on OpenShift and can be deployed with the Helm chart in this repository.
+[![CI](https://img.shields.io/github/actions/workflow/status/ShiftWise-AI/kubeoptix-reporter/ci-release.yml?branch=main&style=flat-square)](https://github.com/ShiftWise-AI/kubeoptix-reporter/actions)
+[![Release](https://img.shields.io/github/v/release/ShiftWise-AI/kubeoptix-reporter?style=flat-square)](https://github.com/ShiftWise-AI/kubeoptix-reporter/releases)
+[![License](https://img.shields.io/github/license/ShiftWise-AI/kubeoptix-reporter?style=flat-square)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+
+**Project status:** Active development.
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [Architecture & Ecosystem Role](#architecture--ecosystem-role)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [Usage & Examples](#usage--examples)
+- [Development & Testing](#development--testing)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
 ## Overview
 
-The project combines:
+KubeOptix Reporter is a FastAPI service that stores Markdown reports and generates ShiftWise AI PDF documents. It is designed to run as a non-root container on OpenShift and can be deployed with the Helm chart in this repository.
 
-- a FastAPI API for saving and retrieving Markdown reports
-- a PDF endpoint that resolves document versions and metadata from a configurations API
-- a PDF rendering pipeline with ShiftWise AI formatting, images, captions, and optional logo support
-- command-line utilities to convert Markdown into PDF, DOCX, Excel tables, and PNG images
-- an OpenShift-oriented Helm chart with a BuildConfig, ImageStream, StatefulSet, Service, probes, and persistent storage
+## Key Features
 
-## Repository structure
+- Saves and serves Markdown report files through a FastAPI service.
+- Renders versioned PDFs using report metadata and locale from Configurations.
+- Supports `pt-BR`, `en-US`, `es-ES`, and `it-IT` PDF content.
+- Provides utilities for Markdown-to-PDF/DOCX conversion, table export, and image processing.
+- Includes an OpenShift Helm chart with probes and optional persistent storage.
+
+## Architecture & Ecosystem Role
+
+The Dashboard sends report content and PDF requests to Reporter. Reporter retrieves version and document metadata, participants, locale, and optional logo from the Configurations API before rendering the PDF.
+
+```mermaid
+flowchart LR
+    Dashboard[KubeOptix Dashboard] --> Reporter[Reporter API]
+    Reporter --> Files[Markdown report storage]
+    Reporter --> Configurations[Configurations API]
+    Configurations --> Metadata[(Document metadata and versions)]
+    Reporter --> PDF[Localized PDF]
+```
+
+### Project Structure
 
 - `src/api.py`: API layer that stores Markdown files and renders PDFs
 - `wrapper/`: conversion and formatting utilities
@@ -29,11 +65,11 @@ The project combines:
 - `install.sh`: validates access to OpenShift, installs or upgrades the Helm release, starts the build, and waits for the rollout
 - `requeriments.txt`: pinned Python runtime dependencies
 
-## Requirements
+## Prerequisites
 
 - Python 3.11+
 - `pip` and a virtual environment
-- local PDF generation also requires the tools used by the selected wrapper:
+- local PDF generation requires the tools used by the selected wrapper:
    - `pandoc` (the API can use the bundled copy supplied by `pypandoc_binary`)
    - `weasyprint` for `wrapper/md2pdf.py`
    - Ruby and the `asciidoctor-pdf` and `rouge` gems for the ShiftWise AI template renderer
@@ -41,7 +77,7 @@ The project combines:
 
 The provided `Containerfile` installs Python, Ruby, the required native libraries, Python dependencies, and the `asciidoctor-pdf` and `rouge` gems. The local host still needs any commands required by the wrapper being run.
 
-## Local setup
+## Quick Start
 
 1. Create and activate a virtual environment:
 
@@ -74,11 +110,33 @@ The API listens on port `8000` by default. For local execution, create the confi
 mkdir -p /app/data/reports
 ```
 
-## API endpoints
+## Configuration
+
+The service reads the following environment variables:
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `DATA_DIR` | No | `/app/data/reports` | Directory where Markdown reports are stored |
+| `PDF_TEMPLATE_DIR` | No | `/app/template` | Directory containing PDF template assets |
+| `CONFIGURATIONS_API_URL` | No | `http://configurations-api:8000` | Configurations API base URL |
+| `LOG_LEVEL` | No | `INFO` | Application log level |
+| `PDF_CUSTOMER` | No | `Cliente` | Default customer metadata |
+| `PDF_DESCRIPTION` | No | `OpenShift Application Assessment` | Default report description |
+| `PDF_VERSION` | No | `1.0` | Default report version |
+| `PDF_STATUS` | No | `final` | Default document status |
+| `PDF_AUTHOR` | No | `Autor` | Default author |
+| `PDF_PROJECT_MANAGER` | No | `Gerente do projeto` | Default project manager |
+| `PDF_CONFIDENTIALITY` | No | `Confidencial` | Confidentiality label passed to the renderer |
+
+These PDF metadata defaults are used when the Configurations API does not provide a corresponding value. `PDF_CONFIDENTIALITY` is always passed to the renderer.
+
+## Usage & Examples
+
+### API endpoints
 
 ### Health check
 
-```bash
+```http
 GET /health
 ```
 
@@ -90,7 +148,7 @@ Returns:
 
 ### Save a Markdown report
 
-```bash
+```http
 PUT /report/{filename}
 POST /report/{filename}
 ```
@@ -110,7 +168,7 @@ The endpoint accepts only a plain filename ending in `.md`; path traversal and s
 
 ### Download a Markdown report
 
-```bash
+```http
 GET /report/{filename}
 ```
 
@@ -118,7 +176,7 @@ The response has media type `text/markdown` and returns `404` when the file does
 
 ### Generate a PDF report
 
-```bash
+```http
 GET /report/{filename}/pdf?versionNumber=1.0
 ```
 
@@ -151,25 +209,7 @@ The generated report is fully localized based on the `language` field returned b
 
 Translations are centralized in [`wrapper/i18n/`](wrapper/i18n), with one message-catalog module per locale (`pt_br.py`, `en_us.py`, `es_es.py`, `it_it.py`) and shared rendering/validation helpers in `wrapper/i18n/__init__.py`. This is the single place to add or adjust translated report text; the Markdown/AsciiDoc generation code in `wrapper/apply_pdf_template.py` never hardcodes locale-specific strings.
 
-## Environment variables
-
-The service uses the following variables:
-
-- `DATA_DIR`: directory where Markdown reports are stored
-- `PDF_TEMPLATE_DIR`: folder containing the PDF template assets
-- `CONFIGURATIONS_API_URL`: base URL for the configuration API
-- `LOG_LEVEL`: application log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, etc.)
-- `PDF_CUSTOMER`: default customer name on the report
-- `PDF_DESCRIPTION`: default description shown in the report metadata
-- `PDF_VERSION`: default version value
-- `PDF_STATUS`: default document status
-- `PDF_AUTHOR`: default author value
-- `PDF_PROJECT_MANAGER`: default project manager value
-- `PDF_CONFIDENTIALITY`: default confidentiality value
-
-The PDF metadata defaults are used when the configurations API does not provide a corresponding value. `PDF_CONFIDENTIALITY` is currently always passed to the renderer as the confidentiality value.
-
-## Wrapper tools
+### Wrapper tools
 
 ### Convert Markdown to PDF
 
@@ -198,11 +238,11 @@ python wrapper/md2images.py ./docs ./files --verbose
 python wrapper/md2excel.py --md-file report.md --files-dir ./files --inventory-events ./events.tsv
 ```
 
-## PDF generation details
+### PDF generation details
 
 The PDF renderer reads Markdown input, removes front matter if present, materializes embedded images, applies the ShiftWise AI report template, and generates an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) based on the locale resolved from `/system-settings` (see [Report localization (i18n)](#report-localization-i18n)). The experimental open source terms of use replace the old preface and appear immediately after the cover. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
 
-## Running tests
+## Development & Testing
 
 Install the test dependencies and run `pytest`:
 
@@ -213,7 +253,7 @@ pytest
 
 The suite covers the `wrapper/i18n` catalogs for all four supported locales and the `/system-settings` locale-resolution logic in `src/api.py`, including unsupported/missing/empty `language` values and an unavailable configurations API.
 
-## Helm deployment
+### Helm deployment
 
 The Helm chart is located in:
 
@@ -249,15 +289,25 @@ helm upgrade --install kubeoptix-reporter helm/kubeoptix-reporter \
    --namespace shiftwise-ai --create-namespace -f values.yaml
 ```
 
-## License
+## Contributing
 
-Unless otherwise noted, the original source code and project configuration in this repository are licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.
+Contributions are welcome. Read the repository's [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a pull request.
+
+## Security
+
+Report content and Configurations metadata can contain confidential business information. Restrict access to report storage and avoid including credentials in report files or issues. Do not report vulnerabilities through public issues; contact project maintainers through a private channel.
+
+### Third-party notices
 
 Technical product names and links in report content remain the property of their respective trademark owners. Third-party dependencies and components remain subject to their respective license terms.
 
 ## Notes
 
-- The project is designed for OpenShift-style environments and expects a configurations API to provide document metadata, version history, participant data, and optionally a logo.
+- The project is designed for OpenShift-style environments and expects a Configurations API to provide document metadata, version history, participant data, and optionally a logo.
 - The conversion wrappers may require package installation on the host environment before use.
 - The container runs as UID `1001` after the image build and keeps `/app` group-writable for OpenShift-compatible arbitrary UID behavior.
 - The project uses English as the code-comment language, while generated document content and metadata can be customized by environment variables and API responses.
+
+## License
+
+Unless otherwise noted, the original source code and project configuration are licensed under the [Apache License 2.0](LICENSE).
