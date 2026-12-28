@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kubeoptix-reporter"
+version = "0.1.0"
+description = "Markdown report to PDF renderer"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "weasyprint>=62.3",
+    "markdown-it-py>=3.0.0",
+    "mdit-py-plugins>=0.4.0",
+    "PyYAML>=6.0.1",
+    "Jinja2>=3.1.4",
+    "pydantic>=2.7.0",
+    "uvicorn>=0.30.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.3",
+]
+
+[tool.setuptools]
+py-modules = []

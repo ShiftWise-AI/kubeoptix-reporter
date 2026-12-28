@@ -1,128 +1,17 @@
 <!doctype html>
-<html lang="{{ report.locale }}">
+<html lang="{{ metadata.lang }}">
 <head>
   <meta charset="utf-8">
-  <title>{{ report.title }}</title>
-  <style>{{ styles | safe }}</style>
+  <meta name="generator" content="kubeoptix-reporter {{ version }}">
+  <title>{{ metadata.report_id or "Report" }}</title>
 </head>
 <body>
-  <header class="running-header">
-    <span>{{ report.title }}</span>
-    <span>{{ report.status }}</span>
-  </header>
-  <footer class="running-footer">
-    <span>{{ report.customer.company or report.customer.name }}{% if report.confidentiality %} · {{ report.confidentiality }}{% endif %}</span>
-    <span>{{ report.report_id }}{% if report.revision %} · {{ labels.document.revision }} {{ report.revision }}{% endif %}</span>
-    <span class="page-number"></span>
-  </footer>
-  <section class="cover">
-    {% if logo_data_uri %}
-    <div class="cover-logo-area">
-      <img class="cover-logo" src="{{ logo_data_uri }}" alt="{{ report.customer.company or report.customer.name or report.title }}">
-    </div>
-    {% endif %}
-    <p class="eyebrow">{{ report.customer.company or report.customer.name or report.project }}</p>
-    <h1>{{ report.title }}</h1>
-    <p class="subtitle">{{ report.subtitle }}</p>
-    <dl class="cover-meta">
-      {% if client_identifier %}<div><dt>{{ labels.document.client_id }}</dt><dd>{{ client_identifier }}</dd></div>{% endif %}
-      {% if report.report_id %}<div><dt>{{ labels.document.report_id }}</dt><dd>{{ report.report_id }}</dd></div>{% endif %}
-      {% if report.project %}<div><dt>{{ labels.document.project }}</dt><dd>{{ report.project }}</dd></div>{% endif %}
-      {% if report.project_manager %}<div><dt>{{ labels.document.manager }}</dt><dd>{{ report.project_manager }}</dd></div>{% endif %}
-      <div><dt>{{ labels.document.date }}</dt><dd>{{ generation_date }}</dd></div>
-      {% if current_version %}<div><dt>{{ labels.document.version }}</dt><dd>{{ current_version }}</dd></div>{% endif %}
-      {% if report.status %}<div><dt>{{ labels.document.status }}</dt><dd>{{ report.status }}</dd></div>{% endif %}
-    </dl>
-  </section>
-
-  <section class="governance-page version-history-page">
-    <h1>{{ labels.version_history.heading }}</h1>
-    <table>
-      <thead>
-        <tr><th>{{ labels.version_history.col_version }}</th><th>{{ labels.version_history.col_date }}</th><th>{{ labels.version_history.col_author }}</th><th>{{ labels.version_history.col_description }}</th></tr>
-      </thead>
-      <tbody>
-        {% for version in report.version_history %}
-        <tr><td><code>{{ version.version or labels.governance.not_applicable }}</code></td><td>{{ version.date or labels.governance.not_applicable }}</td><td>{{ version.author or labels.governance.not_applicable }}</td><td>{{ version.description or labels.governance.not_applicable }}</td></tr>
-        {% else %}
-        <tr><td><code>{{ current_version or labels.governance.not_applicable }}</code></td><td>{{ generation_date }}</td><td>{{ labels.governance.not_applicable }}</td><td>{{ labels.governance.initial_version }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </section>
-
-  <section class="governance-page authors-page">
-    <h1>{{ labels.governance.authors_heading }}</h1>
-    {% if report.authors %}
-    <table>
-      <thead>
-        <tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.document.organization }}</th><th>{{ labels.participants.col_email }}</th></tr>
-      </thead>
-      <tbody>
-        {% for author in report.authors %}
-        <tr><td>{{ author.name or labels.governance.not_applicable }}</td><td>{{ author.role or labels.governance.not_applicable }}</td><td>{{ author.organization or labels.governance.not_applicable }}</td><td>{{ author.email or labels.governance.not_applicable }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p class="empty-state">{{ labels.governance.not_applicable }}</p>
-    {% endif %}
-  </section>
-
-  <section class="governance-page customer-page">
-    <h1>{{ labels.governance.customer_heading }}</h1>
-    <dl class="customer-highlight">
-      <div><dt>{{ labels.governance.company }}</dt><dd>{{ report.customer.company or report.customer.name or labels.governance.not_applicable }}</dd></div>
-      <div><dt>{{ labels.governance.responsible }}</dt><dd>{{ report.customer.name or labels.governance.not_applicable }}</dd></div>
-      <div><dt>{{ labels.governance.project_contract_id }}</dt><dd>{{ project_identifier or labels.governance.not_applicable }}</dd></div>
-    </dl>
-    <h2>{{ labels.governance.customer_list_heading }}</h2>
-    <table>
-      <thead>
-        <tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.document.organization }}</th><th>{{ labels.participants.col_email }}</th></tr>
-      </thead>
-      <tbody>
-        {% for stakeholder in report.customer_list %}
-        <tr><td>{{ stakeholder.name or labels.governance.not_applicable }}</td><td>{{ stakeholder.role or labels.governance.not_applicable }}</td><td>{{ stakeholder.organization or stakeholder.department or labels.governance.not_applicable }}</td><td>{{ stakeholder.email or labels.governance.not_applicable }}</td></tr>
-        {% else %}
-        <tr><td class="empty-state" colspan="4">{{ labels.governance.not_applicable }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </section>
-
-  {% if toc %}
-  {% macro render_toc(entries) %}
-    <ol>
-      {% for entry in entries %}
-      <li class="toc-level-{{ entry.level }}">
-        <a href="#{{ entry.id }}">{{ entry.title }}</a>
-        {% if entry.children %}
-        {{ render_toc(entry.children) }}
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ol>
-  {% endmacro %}
-  <nav class="toc">
-    <h1>{{ labels.toc }}</h1>
-    {{ render_toc(toc) }}
-  </nav>
+  {% if metadata.report_id or metadata.revision %}
+  <aside class="report-stamp">
+    {% if metadata.report_id %}<span>{{ metadata.report_id }}</span>{% endif %}
+    {% if metadata.revision %}<span>rev {{ metadata.revision }}</span>{% endif %}
+  </aside>
   {% endif %}
-
-  <main class="report-content">
-    {% for section in report.sections %}
-    <section id="{{ section.id }}" class="report-section{% if section.is_appendix %} appendix{% endif %}{% if section.is_landscape %} landscape{% endif %}">
-      {{ section.content_html | safe }}
-    </section>
-    {% endfor %}
-  </main>
-
-  <section class="terms">
-    <h1>{{ labels.terms.heading }}</h1>
-    {% for paragraph in labels.terms.paragraphs %}
-    <p>{{ paragraph }}</p>
-    {% endfor %}
-  </section>
+  <main>{{ body | safe }}</main>
 </body>
 </html>

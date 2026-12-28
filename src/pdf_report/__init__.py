@@ -1,20 +1,3 @@
-from .models import (
-    Author,
-    Customer,
-    CustomerStakeholder,
-    ReportMetadata,
-    ReportSection,
-    Revision,
-)
-from .renderer import ReportPDFGenerator, ReportRenderError
+from src.pdf_report.renderer import render_pdf
 
-__all__ = [
-    "Author",
-    "Customer",
-    "CustomerStakeholder",
-    "ReportMetadata",
-    "ReportPDFGenerator",
-    "ReportRenderError",
-    "ReportSection",
-    "Revision",
-]
+__all__ = ["render_pdf"]
