@@ -112,7 +112,7 @@
 
   <main class="report-content">
     {% for section in report.sections %}
-    <section id="{{ section.id }}" class="report-section{% if section.is_appendix %} appendix{% endif %}">
+    <section id="{{ section.id }}" class="report-section{% if section.is_appendix %} appendix{% endif %}{% if section.is_landscape %} landscape{% endif %}">
       {{ section.content_html | safe }}
     </section>
     {% endfor %}

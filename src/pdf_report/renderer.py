@@ -7,6 +7,7 @@ from unicodedata import normalize
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 from weasyprint import HTML
 
 from src.pdf_report.models import ReportMetadata, ReportSection
@@ -85,6 +86,22 @@ class ReportPDFGenerator:
         parser.enable(["table", "strikethrough"])
         return parser
 
+    @staticmethod
+    def _has_wide_table(tokens: list[Token]) -> bool:
+        in_header_row = False
+        header_columns = 0
+        for token in tokens:
+            if token.type == "thead_open":
+                in_header_row = True
+                header_columns = 0
+            elif token.type == "th_open" and in_header_row:
+                header_columns += 1
+            elif token.type == "tr_close" and in_header_row:
+                if header_columns >= 7:
+                    return True
+                in_header_row = False
+        return False
+
     def _section_chunks(self, markdown: str) -> list[tuple[str, int, str]]:
         content = FRONT_MATTER_RE.sub("", markdown, count=1).lstrip("\n")
         content = ANCHOR_MARKER_RE.sub(
@@ -159,6 +176,7 @@ class ReportPDFGenerator:
                     level=level,
                     content_html=parser.renderer.render(tokens, parser.options, {}),
                     is_appendix=is_appendix,
+                    is_landscape=is_appendix and self._has_wide_table(tokens),
                 )
             )
         return sections

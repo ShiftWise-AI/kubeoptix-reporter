@@ -105,6 +105,7 @@ class ReportSection(ReportModel):
         validation_alias=AliasChoices("content_html", "content", "html"),
     )
     is_appendix: bool = False
+    is_landscape: bool = False
 
 
 def _logo_media_type(content: bytes) -> str:

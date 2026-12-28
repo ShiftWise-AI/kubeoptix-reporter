@@ -167,22 +167,23 @@ Not part of the appendix.
     html = generator.render_html()
 
     assert [
-        (section.title, section.is_appendix) for section in sections
+        (section.title, section.is_appendix, section.is_landscape)
+        for section in sections
     ] == [
-        ("Summary", False),
-        ("Appendices", True),
-        ("Source evidence register", True),
-        ("Collection details", True),
-        ("Notes", False),
+        ("Summary", False, False),
+        ("Appendices", True, False),
+        ("Source evidence register", True, True),
+        ("Collection details", True, False),
+        ("Notes", False, False),
     ]
     assert "@page landscape {" in html
     assert "size: A4 landscape;" in html
-    assert ".report-section.appendix {" in html
+    assert ".report-section.landscape {" in html
     assert "page: landscape;" in html
     assert "thead { display: table-header-group; }" in html
     assert "tr { break-inside: avoid; }" in html
     assert "overflow-wrap: anywhere;" in html
-    assert 'class="report-section appendix"' in html
+    assert 'class="report-section appendix landscape"' in html
 
 
 def test_render_pdf_generates_pdf_file(tmp_path: Path) -> None:

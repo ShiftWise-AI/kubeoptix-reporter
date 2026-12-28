@@ -99,7 +99,7 @@ a { color: #184eb2; text-decoration: none; }
 
 .report-section { break-before: page; }
 .report-section:first-child { break-before: auto; }
-.report-section.appendix { page: landscape; }
+.report-section.landscape { page: landscape; }
 .report-section > h1:first-child { margin-top: 0; }
 .section-anchor { display: block; height: 0; }
 
