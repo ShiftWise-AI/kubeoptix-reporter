@@ -7,6 +7,7 @@ from pdf_generator.loader import (
 )
 from pdf_generator.models import Author, Customer, ReportMetadata, VersionHistory
 from pdf_generator.parser import ParsedMarkdown, TocItem, parse_markdown, parse_report
+from pdf_generator.renderer import build_report_pdf
 
 __all__ = [
     "Author",
@@ -18,6 +19,7 @@ __all__ = [
     "ReportMetadata",
     "TocItem",
     "VersionHistory",
+    "build_report_pdf",
     "load_report",
     "load_report_bundle",
     "parse_markdown",

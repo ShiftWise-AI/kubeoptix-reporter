@@ -1,7 +1,7 @@
 from datetime import date
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 DEFAULT_LOGO_PATH = Path("/app/assets/default-logo.svg")
@@ -34,12 +34,32 @@ class ReportMetadata(BaseModel):
 
     title: str | None = None
     subtitle: str | None = None
-    document_id: str | None = None
+    lang: str | None = None
+    report_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("report_id", "reportId")
+    )
+    revision: str | None = None
+    document_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("document_id", "documentId")
+    )
     classification: str | None = None
-    logo_path: Path = DEFAULT_LOGO_PATH
+    logo_path: Path = Field(
+        default=DEFAULT_LOGO_PATH,
+        validation_alias=AliasChoices("logo_path", "logoPath"),
+    )
     authors: list[Author] = Field(default_factory=list)
-    customers: list[Customer] = Field(default_factory=list)
-    version_history: list[VersionHistory] = Field(default_factory=list)
+    customers: list[Customer] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "customers", "customer_list", "customerList", "customer list"
+        ),
+    )
+    version_history: list[VersionHistory] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "version_history", "versionHistory", "version history", "history"
+        ),
+    )
 
     @field_validator("logo_path", mode="before")
     @classmethod

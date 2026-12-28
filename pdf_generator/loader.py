@@ -117,11 +117,25 @@ def load_report(
     reports_path: str | Path = DEFAULT_REPORTS_PATH,
     metadata: ReportMetadata | Mapping[str, Any] | None = None,
 ) -> ReportBundle:
-    root = Path(reports_path).resolve()
+    source = Path(reports_path).resolve()
+    if source.is_file():
+        if (
+            source.name != "manifest.json"
+            and not source.name.endswith(".manifest.json")
+        ) or source.is_symlink():
+            raise ReportLoadError(f"Invalid document manifest: {source}")
+        return _load_manifest_bundle(source.parent, source, metadata)
+
+    root = source
     if not root.is_dir():
         raise ReportLoadError(f"Reports directory not found: {root}")
 
-    manifests = sorted(root.glob("*.manifest.json"))
+    manifests = sorted(
+        path
+        for path in root.iterdir()
+        if path.is_file()
+        and (path.name == "manifest.json" or path.name.endswith(".manifest.json"))
+    )
     if len(manifests) > 1:
         raise ReportLoadError(
             "Reports directory contains multiple manifests; specify one bundle"
