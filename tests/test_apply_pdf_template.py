@@ -3,6 +3,7 @@ from pathlib import Path
 from wrapper.apply_pdf_template import (
     prepare_markdown,
     resolve_local_image_path,
+    restore_pdf_anchor_markers,
 )
 
 
@@ -35,3 +36,9 @@ def test_prepare_markdown_materializes_referenced_png_data_uri(
 
 def test_resolve_local_image_path_ignores_data_uri(tmp_path: Path) -> None:
     assert resolve_local_image_path(PNG_DATA_URI, tmp_path) is None
+
+
+def test_restore_pdf_anchor_markers_preserves_internal_link_targets() -> None:
+    content = "KOPTIXPDFANCHORKOPTIXDOC2HEADING1\n"
+
+    assert restore_pdf_anchor_markers(content) == "[[koptixdoc2heading1]]\n"

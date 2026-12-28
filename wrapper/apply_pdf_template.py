@@ -158,6 +158,14 @@ def strip_yaml_front_matter(content: str) -> str:
     return YAML_FRONT_MATTER_RE.sub("", content, count=1).lstrip("\n")
 
 
+def restore_pdf_anchor_markers(content: str) -> str:
+    return re.sub(
+        r"(?m)^KOPTIXPDFANCHOR(?P<id>KOPTIX[A-Z0-9]+)$",
+        lambda match: f"[[{match.group('id').lower()}]]",
+        content,
+    )
+
+
 def prepare_markdown(markdown_path: Path, temp_dir: Path) -> Path:
     content = markdown_path.read_text(encoding="utf-8")
     content = strip_yaml_front_matter(content)
@@ -456,6 +464,7 @@ def convert_to_asciidoc(
 
     content = asciidoc_path.read_text(encoding="utf-8")
     content = re.sub(r"^\[\[[^\n]+\]\]\n", "", content, flags=re.MULTILINE)
+    content = restore_pdf_anchor_markers(content)
     content = re.sub(r"^(={2,}) ", lambda match: f"{match.group(1)[1:]} ", content, flags=re.MULTILINE)
     content = re.sub(
         r"^(= [^\n]+\n)\n(?P<quote>____\n.*?\n____)\n\n(?:'{5}\n\n)?(?P<section>== [^\n]+\n)",

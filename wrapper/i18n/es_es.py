@@ -4,6 +4,8 @@ MESSAGES = {
     "toc_title": "Índice",
     "figure_caption": "Figura",
     "table_caption": "Tabla",
+    "appendices_title": "Apéndices",
+    "appendix_title": "Apéndice",
     "months": (
         "enero",
         "febrero",

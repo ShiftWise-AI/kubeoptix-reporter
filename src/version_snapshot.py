@@ -699,11 +699,21 @@ async def fetch_version_snapshot(
 
     reports = [component for component in components if component.kind == "report"]
     logos = [component for component in components if component.kind == "logo"]
-    if len(reports) != 1 or len(logos) != 1:
+    if len(reports) != 1:
         raise SnapshotContractError(
             422,
             "INCOMPLETE_VERSION",
-            "O snapshot deve conter exatamente um report e uma logomarca",
+            "O snapshot deve conter exatamente um report",
+        )
+    if len(logos) > 1:
+        raise SnapshotContractError(
+            422,
+            "INVALID_MANIFEST",
+            "O snapshot não pode conter mais de uma logomarca",
+        )
+    if metadata["logo_reference"] and not logos:
+        raise SnapshotContractError(
+            422, "INCOMPLETE_VERSION", "Logomarca declarada ausente no snapshot"
         )
     return VersionSnapshot(
         version_id=resolved_version_id,

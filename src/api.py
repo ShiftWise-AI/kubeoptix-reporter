@@ -4,9 +4,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
 import anyio
@@ -22,8 +23,12 @@ from src.version_snapshot import (
     fetch_version_snapshot,
     resolve_legacy_version_id,
 )
-from wrapper.apply_pdf_template import TemplateError, render_pdf
-from wrapper.i18n import format_document_date
+from wrapper.apply_pdf_template import (
+    TemplateError,
+    render_pdf,
+    strip_yaml_front_matter,
+)
+from wrapper.i18n import format_document_date, translate
 
 REPORTS_DIR = Path(os.getenv("DATA_DIR", "/app/data/reports"))
 TEMPLATE_DIR = Path(os.getenv("PDF_TEMPLATE_DIR", "/app/template"))
@@ -83,10 +88,37 @@ MARKDOWN_REFERENCE_RE = re.compile(
     r"^(?P<prefix>\[[^\]\r\n]+\]:[ \t]*)(?P<target><[^>\r\n]+>|[^ \t\r\n]+)",
     re.MULTILINE,
 )
+MARKDOWN_DOCUMENT_LINK_RE = re.compile(
+    r"(?P<prefix>(?<!\!)\[[^\]\r\n]*\]\()"
+    r"(?P<target><[^>\r\n]+>|[^)\s]+)(?P<suffix>[^)]*\))"
+)
+MARKDOWN_DOCUMENT_REFERENCE_RE = re.compile(
+    r"^(?P<prefix>\[[^\]\r\n]+\]:[ \t]*)"
+    r"(?P<target><[^>\r\n]+>|[^ \t\r\n]+)",
+    re.MULTILINE,
+)
+MARKDOWN_HEADING_RE = re.compile(
+    r"^(?P<indent> {0,3})(?P<level>#{1,6})[ \t]+(?P<title>.*?)[ \t]*$"
+)
+MARKDOWN_FENCE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
+MARKDOWN_EXPLICIT_HEADING_ID_RE = re.compile(r"[ \t]+\{#(?P<id>[^}]+)\}[ \t]*$")
+MARKDOWN_CLOSING_HEADING_MARKS_RE = re.compile(r"[ \t]+#+[ \t]*$")
+MARKDOWN_INLINE_MARKUP_RE = re.compile(r"[`*_~]")
 HTML_IMAGE_RE = re.compile(
     r"(?P<prefix><img\b[^>]*\bsrc=)(?P<quote>[\"'])(?P<target>[^\"']+)(?P=quote)",
     re.IGNORECASE,
 )
+
+
+@dataclass
+class _MarkdownDocument:
+    component: SnapshotComponent
+    lines: list[str]
+    heading_info: list[tuple[int, str, str] | None]
+    heading_markers: dict[int, str]
+    document_anchor: str
+    section_title: str
+    is_appendix: bool
 
 
 def snapshot_http_exception(exc: SnapshotContractError) -> HTTPException:
@@ -188,58 +220,314 @@ def _rewrite_markdown_resources(
     return HTML_IMAGE_RE.sub(rewrite_html, content)
 
 
+def _heading_fragment(title: str) -> str:
+    title = MARKDOWN_EXPLICIT_HEADING_ID_RE.sub("", title)
+    title = MARKDOWN_CLOSING_HEADING_MARKS_RE.sub("", title).strip()
+    title = MARKDOWN_INLINE_MARKUP_RE.sub("", title)
+    return re.sub(r"[^\w-]+", "-", title.casefold(), flags=re.UNICODE).strip("-")
+
+
+def _markdown_heading_details(line: str) -> tuple[int, str, str] | None:
+    match = MARKDOWN_HEADING_RE.match(line)
+    if match is None:
+        return None
+    title = MARKDOWN_CLOSING_HEADING_MARKS_RE.sub("", match.group("title")).strip()
+    explicit_id = MARKDOWN_EXPLICIT_HEADING_ID_RE.search(title)
+    fragment = (
+        explicit_id.group("id")
+        if explicit_id is not None
+        else _heading_fragment(title)
+    )
+    if explicit_id is not None:
+        title = MARKDOWN_EXPLICIT_HEADING_ID_RE.sub("", title).strip()
+    return len(match.group("level")), title, fragment
+
+
+def _appendix_heading(
+    locale: str,
+    path: str,
+    first_heading: tuple[int, str, str] | None,
+) -> str:
+    title = (
+        first_heading[1]
+        if first_heading is not None and first_heading[0] == 1
+        else Path(path).stem.replace("_", " ").replace("-", " ").strip()
+    )
+    return f"{translate(locale, 'appendix_title')}: {title}"
+
+
+def _append_anchor_marker(lines: list[str], anchor: str) -> None:
+    if lines and lines[-1]:
+        lines.append("")
+    lines.append(f"KOPTIXPDFANCHOR{anchor.upper()}")
+    lines.append("")
+
+
+def _rewrite_markdown_document_links(
+    content: str,
+    source_path: Path,
+    workspace: Path,
+    document_targets: dict[Path, tuple[str, dict[str, str]]],
+) -> str:
+    def resolve_target(target: str) -> str:
+        normalized = target.strip()
+        if normalized.startswith("<") and normalized.endswith(">"):
+            normalized = normalized[1:-1]
+            wrapper = ("<", ">")
+        else:
+            wrapper = ("", "")
+
+        parsed = urlsplit(normalized)
+        decoded_path = unquote(parsed.path).replace("\\", "/")
+        if parsed.scheme or parsed.netloc or not decoded_path:
+            return target
+        if Path(decoded_path).suffix.lower() != ".md":
+            return target
+
+        linked_path = Path(decoded_path)
+        candidate = (
+            workspace / linked_path.as_posix().lstrip("/")
+            if linked_path.is_absolute()
+            else source_path.parent / linked_path
+        ).resolve()
+        if not candidate.is_relative_to(workspace.resolve()):
+            raise SnapshotContractError(
+                422, "INVALID_MANIFEST", "Referência Markdown fora do snapshot"
+            )
+        target_info = document_targets.get(candidate)
+        if target_info is None:
+            raise SnapshotContractError(
+                422,
+                "INCOMPLETE_VERSION",
+                "Documento Markdown referenciado ausente no snapshot",
+            )
+        document_anchor, headings = target_info
+        anchor = document_anchor
+        if parsed.fragment:
+            fragment = unquote(parsed.fragment)
+            anchor = headings.get(fragment)
+            if anchor is None:
+                raise SnapshotContractError(
+                    422,
+                    "INVALID_MANIFEST",
+                    "Âncora Markdown referenciada ausente no snapshot",
+                )
+        return f"{wrapper[0]}#{anchor}{wrapper[1]}"
+
+    def rewrite_inline_link(match: re.Match[str]) -> str:
+        return (
+            f"{match.group('prefix')}{resolve_target(match.group('target'))}"
+            f"{match.group('suffix')}"
+        )
+
+    def rewrite_reference(match: re.Match[str]) -> str:
+        return (
+            f"{match.group('prefix')}{resolve_target(match.group('target'))}"
+            f"{match.group(0)[match.end('target') - match.start():]}"
+        )
+
+    content = MARKDOWN_DOCUMENT_LINK_RE.sub(rewrite_inline_link, content)
+    return MARKDOWN_DOCUMENT_REFERENCE_RE.sub(rewrite_reference, content)
+
+
 def materialize_snapshot(
     snapshot: VersionSnapshot,
     workspace: Path,
-) -> tuple[Path, Path]:
+) -> tuple[Path, Path | None]:
+    workspace_root = workspace.resolve()
     for component in snapshot.components:
         destination = workspace / component.path
+        if not destination.resolve().is_relative_to(workspace_root):
+            raise SnapshotContractError(
+                422, "INVALID_MANIFEST", "Caminho de componente inválido no manifesto"
+            )
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(component.content)
 
-    report = next(
+    reports = [
         component for component in snapshot.components if component.kind == "report"
-    )
-    logo = next(
-        component for component in snapshot.components if component.kind == "logo"
-    )
+    ]
+    logos = [component for component in snapshot.components if component.kind == "logo"]
+    if len(reports) != 1:
+        raise SnapshotContractError(
+            422, "INCOMPLETE_VERSION", "O snapshot deve conter exatamente um report"
+        )
+    if len(logos) > 1:
+        raise SnapshotContractError(
+            422, "INVALID_MANIFEST", "O snapshot contém mais de uma logomarca"
+        )
+    if snapshot.metadata.get("logo_reference") and not logos:
+        raise SnapshotContractError(
+            422, "INCOMPLETE_VERSION", "Logomarca declarada ausente no snapshot"
+        )
+    report = reports[0]
+    # The bundled ShiftWise logo is the default when no customer logo is versioned.
+    logo = logos[0] if logos else None
     markdown_components = [
         component
         for component in snapshot.components
         if component.kind == "appendix"
     ]
-    markdown_components.sort(key=lambda component: (component.ordinal, component.path))
+    markdown_components.sort(key=lambda component: component.ordinal)
     source_components = [report, *markdown_components]
-    rendered_sections: list[str] = []
+    records: list[_MarkdownDocument] = []
+    document_targets: dict[Path, tuple[str, dict[str, str]]] = {}
+
     for component in source_components:
         try:
-            content = component.content.decode("utf-8")
+            raw_content = component.content.decode("utf-8")
         except UnicodeError as exc:
             raise SnapshotContractError(
                 422,
                 "INVALID_MANIFEST",
                 "Componente Markdown não está codificado em UTF-8",
             ) from exc
-        rendered_sections.append(
-            _rewrite_markdown_resources(
-                content,
-                workspace / component.path,
-                workspace,
+        content = strip_yaml_front_matter(raw_content)
+        lines = content.splitlines()
+        heading_info: list[tuple[int, str, str] | None] = []
+        in_fence: str | None = None
+        for line in lines:
+            fence = MARKDOWN_FENCE_RE.match(line)
+            if fence is not None:
+                marker = fence.group("fence")
+                if in_fence is None:
+                    in_fence = marker[0]
+                elif marker[0] == in_fence:
+                    in_fence = None
+                heading_info.append(None)
+            elif in_fence is None:
+                heading_info.append(_markdown_heading_details(line))
+            else:
+                heading_info.append(None)
+
+        document_index = len(records) + 1
+        document_id = f"koptixdoc{document_index}"
+        appendix = component.kind == "appendix"
+        first_heading = next((item for item in heading_info if item), None)
+        section_title = (
+            _appendix_heading(snapshot.metadata["locale"], component.path, first_heading)
+            if appendix
+            else ""
+        )
+        document_anchor = (
+            f"{document_id}section" if appendix else f"{document_id}heading1"
+        )
+        heading_anchors: dict[str, str] = {}
+        heading_markers: dict[int, str] = {}
+        fragment_counts: dict[str, int] = {}
+        heading_number = 0
+        for line_index, details in enumerate(heading_info):
+            if details is None:
+                continue
+            heading_number += 1
+            _, _, fragment = details
+            anchor = f"{document_id}heading{heading_number}"
+            heading_anchors.setdefault(fragment, anchor)
+            duplicate_index = fragment_counts.get(fragment, 0)
+            if duplicate_index:
+                heading_anchors.setdefault(f"{fragment}-{duplicate_index}", anchor)
+            fragment_counts[fragment] = duplicate_index + 1
+            heading_markers[line_index] = anchor
+        source_path = (workspace / component.path).resolve()
+        document_targets[source_path] = (document_anchor, heading_anchors)
+        records.append(
+            _MarkdownDocument(
+                component=component,
+                lines=lines,
+                heading_info=heading_info,
+                heading_markers=heading_markers,
+                document_anchor=document_anchor,
+                section_title=section_title,
+                is_appendix=appendix,
             )
         )
+
+    rendered_sections: list[str] = []
+    report_record = records[0]
+    report_content = "\n".join(report_record.lines)
+    report_path = workspace / report.path
+    report_content = _rewrite_markdown_document_links(
+        report_content, report_path, workspace, document_targets
+    )
+    report_content = _rewrite_markdown_resources(
+        report_content, report_path, workspace
+    )
+    report_lines = report_content.splitlines()
+    rendered_report: list[str] = []
+    for line_index, line in enumerate(report_lines):
+        details = (
+            report_record.heading_info[line_index]
+            if line_index < len(report_record.heading_info)
+            else None
+        )
+        if details is not None:
+            line = f"{'#' * details[0]} {details[1]}"
+        rendered_report.append(line)
+        anchor = report_record.heading_markers.get(line_index)
+        if anchor:
+            _append_anchor_marker(rendered_report, anchor)
+    rendered_sections.append("\n".join(rendered_report))
+
+    appendix_records = [record for record in records if record.is_appendix]
+    if appendix_records:
+        rendered_sections.append(
+            f"## {translate(snapshot.metadata['locale'], 'appendices_title')}"
+        )
+    for record in appendix_records:
+        component = record.component
+        component_path = (workspace / component.path).resolve()
+        content = _rewrite_markdown_document_links(
+            "\n".join(record.lines), component_path, workspace, document_targets
+        )
+        content = _rewrite_markdown_resources(content, component_path, workspace)
+        lines = content.splitlines()
+        first_level_one = next(
+            (
+                index
+                for index, details in enumerate(record.heading_info)
+                if details is not None and details[0] == 1
+            ),
+            None,
+        )
+        rendered_appendix: list[str] = []
+        if first_level_one is None:
+            rendered_appendix.append(f"### {record.section_title}")
+            _append_anchor_marker(rendered_appendix, record.document_anchor)
+        for line_index, line in enumerate(lines):
+            details = (
+                record.heading_info[line_index]
+                if line_index < len(record.heading_info)
+                else None
+            )
+            if details is not None:
+                if line_index == first_level_one:
+                    line = f"### {record.section_title}"
+                else:
+                    level = min(details[0] + 2, 6)
+                    line = f"{'#' * level} {details[1]}"
+            rendered_appendix.append(line)
+            if line_index == first_level_one:
+                _append_anchor_marker(rendered_appendix, record.document_anchor)
+            anchor = record.heading_markers.get(line_index)
+            if anchor:
+                _append_anchor_marker(rendered_appendix, anchor)
+        rendered_sections.append("\n".join(rendered_appendix))
+
     combined_report = workspace / "snapshot-report.md"
     combined_report.write_text(
         "\n\n".join(section.strip() for section in rendered_sections if section.strip()),
         encoding="utf-8",
     )
 
-    logo_suffix = detect_logo_suffix(logo.content, logo.content_type)
-    if logo_suffix is None:
-        raise SnapshotContractError(
-            422, "INVALID_MANIFEST", "Formato de logomarca inválido no snapshot"
-        )
-    materialized_logo = workspace / f"snapshot-logo{logo_suffix}"
-    materialized_logo.write_bytes(logo.content)
+    materialized_logo = None
+    if logo is not None:
+        logo_suffix = detect_logo_suffix(logo.content, logo.content_type)
+        if logo_suffix is None:
+            raise SnapshotContractError(
+                422, "INVALID_MANIFEST", "Formato de logomarca inválido no snapshot"
+            )
+        materialized_logo = workspace / f"snapshot-logo{logo_suffix}"
+        materialized_logo.write_bytes(logo.content)
     return combined_report, materialized_logo
 
 

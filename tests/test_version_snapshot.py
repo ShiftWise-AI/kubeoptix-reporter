@@ -168,6 +168,43 @@ async def test_fetch_version_snapshot_rejects_incomplete_manifest(monkeypatch) -
 
 
 @pytest.mark.asyncio
+async def test_fetch_version_snapshot_uses_bundled_logo_when_snapshot_has_only_assets(
+    monkeypatch,
+) -> None:
+    payload = _manifest_payload()
+    payload["metadata"].pop("logo")
+    payload["manifest"]["components"] = [
+        component
+        for component in payload["manifest"]["components"]
+        if component["path"] != "logo.png"
+    ]
+    payload["components"] = [
+        component
+        for component in payload["components"]
+        if component["path"] != "logo.png"
+    ]
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(
+        snapshots.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: _StubAsyncClient(handler),
+    )
+
+    result = await snapshots.fetch_version_snapshot(
+        "http://configurations-api:8000", "version-1"
+    )
+
+    assert {component.kind for component in result.components} == {
+        "report",
+        "appendix",
+        "asset",
+    }
+
+
+@pytest.mark.asyncio
 async def test_fetch_version_snapshot_rejects_non_snapshot_locale(monkeypatch) -> None:
     payload = _manifest_payload()
     payload["metadata"]["locale"] = "fr-FR"
@@ -272,7 +309,7 @@ def test_materialize_snapshot_includes_appendices_and_authorized_assets(
 ) -> None:
     snapshot = snapshots.VersionSnapshot(
         version_id="version-1",
-        metadata={},
+        metadata={"locale": "en-US"},
         components=(
             snapshots.SnapshotComponent(
                 "report.md",
@@ -315,3 +352,108 @@ def test_materialize_snapshot_includes_appendices_and_authorized_assets(
     assert "Historical appendix" in rendered
     assert str((tmp_path / "assets" / "a.png").resolve()) in rendered
     assert logo.read_bytes() == PNG
+
+
+def test_materialize_snapshot_composes_ordered_appendices_and_internal_links(
+    tmp_path: Path,
+) -> None:
+    snapshot = snapshots.VersionSnapshot(
+        version_id="version-historical",
+        metadata={"locale": "en-US"},
+        components=(
+            snapshots.SnapshotComponent(
+                "report.md",
+                "report",
+                (
+                    b"---\ntitle: Historical report\ndraft: report-only\n---\n"
+                    b"# Report title\n\n## Overview {#overview}\n\n"
+                    b"[Details](appendices/details.md#details)\n\n"
+                    b"![Diagram](assets/diagram.png)\n"
+                ),
+                "0" * 64,
+                "text/markdown",
+                0,
+            ),
+            snapshots.SnapshotComponent(
+                "appendices/details.md",
+                "appendix",
+                (
+                    b"---\ntitle: Details\ndraft: appendix-only\n---\n"
+                    b"# Details\n\n## Context\n\n[Back](../report.md#overview)\n"
+                    b"\n![Diagram](../assets/diagram.png)\n"
+                ),
+                "0" * 64,
+                "text/markdown",
+                20,
+            ),
+            snapshots.SnapshotComponent(
+                "appendices/summary.md",
+                "appendix",
+                b"---\ndraft: summary-only\n---\n# Summary\n\nHistorical summary.\n",
+                "0" * 64,
+                "text/markdown",
+                10,
+            ),
+            snapshots.SnapshotComponent(
+                "assets/diagram.png",
+                "asset",
+                PNG,
+                "0" * 64,
+                "image/png",
+                30,
+            ),
+        ),
+    )
+
+    report, logo = api.materialize_snapshot(snapshot, tmp_path)
+
+    rendered = report.read_text(encoding="utf-8")
+    assert "draft:" not in rendered
+    assert "{#overview}" not in rendered
+    assert rendered.index("Appendix: Summary") < rendered.index("Appendix: Details")
+    assert "## Appendices" in rendered
+    assert "[Details](#koptixdoc3heading1)" in rendered
+    assert "[Back](#koptixdoc1heading2)" in rendered
+    assert str((tmp_path / "assets" / "diagram.png").resolve()) in rendered
+    assert "KOPTIXPDFANCHORKOPTIXDOC3HEADING1" in rendered
+    assert "KOPTIXPDFANCHORKOPTIXDOC1HEADING2" in rendered
+    assert logo is None
+
+
+def test_materialize_snapshot_rejects_missing_declared_logo(tmp_path: Path) -> None:
+    snapshot = snapshots.VersionSnapshot(
+        version_id="version-1",
+        metadata={"locale": "en-US", "logo_reference": "missing-logo.png"},
+        components=(
+            snapshots.SnapshotComponent(
+                "report.md", "report", b"# Report\n", "0" * 64, "text/markdown", 0
+            ),
+        ),
+    )
+
+    with pytest.raises(snapshots.SnapshotContractError) as exc_info:
+        api.materialize_snapshot(snapshot, tmp_path)
+
+    assert exc_info.value.code == "INCOMPLETE_VERSION"
+
+
+def test_materialize_snapshot_rejects_missing_linked_appendix(tmp_path: Path) -> None:
+    snapshot = snapshots.VersionSnapshot(
+        version_id="version-1",
+        metadata={"locale": "en-US"},
+        components=(
+            snapshots.SnapshotComponent(
+                "report.md",
+                "report",
+                b"# Report\n\n[Appendix](appendices/missing.md)\n",
+                "0" * 64,
+                "text/markdown",
+                0,
+            ),
+        ),
+    )
+
+    with pytest.raises(snapshots.SnapshotContractError) as exc_info:
+        api.materialize_snapshot(snapshot, tmp_path)
+
+    assert exc_info.value.code == "INCOMPLETE_VERSION"

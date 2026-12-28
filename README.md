@@ -120,7 +120,7 @@ The service reads the following environment variables:
 | `PDF_TEMPLATE_DIR` | No | `/app/template` | Directory containing PDF template assets |
 | `CONFIGURATIONS_API_URL` | No | `http://configurations-api:8000` | Configurations API base URL |
 | `LOG_LEVEL` | No | `INFO` | Application log level |
-Historical PDF rendering does not use environment metadata defaults. Report, appendices, assets, logo, locale, and metadata must all be present and verified in the version snapshot.
+Historical PDF rendering does not use environment metadata defaults. Report, locale, metadata, and every manifest-declared component must be present and verified in the version snapshot. A customer logo is optional; if declared, it must be versioned and verified.
 
 ## Usage & Examples
 
@@ -178,7 +178,7 @@ This endpoint does not render Markdown from the upload storage. It requests:
 GET /versions/{versionId}/snapshot
 ```
 
-The incoming `Authorization` header is forwarded to the Configurations API and same-origin component URLs. The snapshot manifest is authoritative: every component must exist, use a valid SHA-256 checksum, and match its declared size. Current settings, files, metadata, and logo are never used as fallback. The snapshot locale must be one of `pt-BR`, `en-US`, `es-ES`, or `it-IT`.
+The incoming `Authorization` header is forwarded to the Configurations API and same-origin component URLs. The snapshot manifest is authoritative: every component must exist, use a valid SHA-256 checksum, and match its declared size. Current settings, files, or metadata are never used as fallback. If the snapshot has no customer logo, the Reporter uses its bundled ShiftWise logo; a logo declared by snapshot metadata must be present and verified. The snapshot locale must be one of `pt-BR`, `en-US`, `es-ES`, or `it-IT`.
 
 ```bash
 curl -f -o report.pdf \
@@ -238,7 +238,7 @@ python wrapper/md2excel.py --md-file report.md --files-dir ./files --inventory-e
 
 ### PDF generation details
 
-The PDF renderer combines the snapshot report and appendices, materializes only manifest-authorized assets and embedded PNG data URIs, applies the ShiftWise AI report template, and generates an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) using the snapshot locale. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
+The PDF renderer strips each component's YAML front matter, preserves manifest ordering, and combines the snapshot report and appendices into localized, linked sections. It materializes only manifest-authorized assets and embedded PNG data URIs, then applies the ShiftWise AI report template to generate an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) using the snapshot locale. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
 
 ## Development & Testing
 
@@ -249,7 +249,7 @@ pip install -r requeriments.txt -r requirements-dev.txt
 pytest
 ```
 
-The suite covers the four locale catalogs, historical snapshot validation and checksum enforcement, legacy ambiguity, localization, and PDF template preparation.
+The suite covers the four locale catalogs, historical snapshot validation and checksum enforcement, report/appendix composition, internal links, front matter and assets, legacy ambiguity, localization, and PDF template preparation.
 
 ### Helm deployment
 
