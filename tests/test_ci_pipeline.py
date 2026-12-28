@@ -29,6 +29,9 @@ def test_operator_update_uses_shared_updater_and_propagates_failures():
 
 def test_validation_builds_are_pr_only_but_release_is_scanned():
     root = Path(__file__).resolve().parents[1]
+    containerfile = (root / "Containerfile").read_text()
+    assert "ENTRYPOINT []" not in containerfile
+    assert 'CMD ["python3", "-m", "uvicorn"' in containerfile
     workflow = yaml.safe_load((root / ".github/workflows/ci-release.yml").read_text())
     for step in workflow["jobs"]["validate"]["steps"]:
         if step.get("name") in (
