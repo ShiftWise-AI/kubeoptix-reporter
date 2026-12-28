@@ -33,10 +33,12 @@ spec:
           env:
             - name: DATA_DIR
               value: {{ .Values.persistence.reportsPath | quote }}
+            - name: CONFIGURATIONS_API_URL
+              value: {{ .Values.podEnv.CONFIGURATIONS_API_URL | default "http://configurations-api:8000" | quote }}
             - name: LOG_LEVEL
               value: {{ .Values.podEnv.LOG_LEVEL | quote }}
             - name: TZ
-              value: {{ .Values.podEnv.TZ | quote }}              
+              value: {{ .Values.podEnv.TZ | quote }}
           ports:
             - name: http
               containerPort: {{ .Values.service.api.targetPort }}

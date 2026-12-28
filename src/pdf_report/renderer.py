@@ -59,7 +59,11 @@ def _filename(metadata: ReportMetadata) -> str:
     return f"{name}.pdf"
 
 
-def render_pdf(request: RenderRequest) -> RenderResult:
+def render_pdf(
+    request: RenderRequest,
+    *,
+    base_url: str | Path | None = None,
+) -> RenderResult:
     parsed = parse_markdown(request.markdown)
     metadata = _metadata(request, parsed.metadata)
     environment = Environment(
@@ -73,7 +77,10 @@ def render_pdf(request: RenderRequest) -> RenderResult:
         front_matter=parsed.metadata,
         version=_app_version(),
     )
-    content = HTML(string=document, base_url=MODULE_DIR.as_uri()).write_pdf(
+    content = HTML(
+        string=document,
+        base_url=str(base_url or MODULE_DIR.as_uri()),
+    ).write_pdf(
         stylesheets=[TEMPLATE_DIR / "styles.css"]
     )
     return RenderResult(content=content, filename=_filename(metadata))

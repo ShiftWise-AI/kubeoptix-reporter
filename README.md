@@ -105,6 +105,7 @@ The service reads the following environment variables:
 | :--- | :---: | :--- | :--- |
 | `KUBEOPTIX_API_HOST` | No | `0.0.0.0` | Container API bind host |
 | `KUBEOPTIX_API_PORT` | No | `8000` | Container API port |
+| `CONFIGURATIONS_API_URL` | No | `http://configurations-api:8000` | Configurations API base URL |
 | `LOG_LEVEL` | No | `INFO` | Application log level |
 
 ## Usage & Examples
@@ -148,6 +149,16 @@ curl -f -o report.pdf \
 ```
 
 Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`. Request values override matching YAML front matter values.
+
+### Dashboard compatibility endpoints
+
+- `PUT` or `POST /report/{filename}` stores raw Markdown.
+- `GET /report/{filename}` returns stored Markdown.
+- `GET /report/{filename}/pdf` renders a stored Markdown report.
+- `GET /report/{versionId}/pdf` and `GET /report/pdf?versionId=...` render an
+  immutable snapshot retrieved from Configurations. An incoming `Authorization`
+  header is forwarded only to the Configurations service and its same-origin
+  component URLs.
 
 ### Report localization (i18n)
 
