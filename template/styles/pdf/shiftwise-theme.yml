@@ -76,6 +76,7 @@ title-page:
     line-height: 1.5
     content: |
       *{author}* +
+      {project} +
       {project-manager} +
       {document-date}
   revision:
@@ -110,7 +111,9 @@ footer:
         {customer} +
         {confidentiality}
     center:
-      content: '{document-title}'
+      content: |
+        {document-title} +
+        {report-id}
     right:
       content: |
         {page-number} +
@@ -121,7 +124,9 @@ footer:
         {customer} +
         {confidentiality}
     center:
-      content: '{document-title}'
+      content: |
+        {document-title} +
+        {report-id}
     right:
       content: |
         {page-number} +

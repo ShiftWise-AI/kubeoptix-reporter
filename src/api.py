@@ -1,5 +1,8 @@
 import logging
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -7,25 +10,26 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import anyio
-import httpx
-from fastapi import FastAPI, HTTPException, Path as PathParameter, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Path as PathParameter
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from src.version_snapshot import (
+    SnapshotContractError,
+    VersionSnapshot,
+    fetch_version_snapshot,
+    resolve_legacy_version_id,
+)
 from wrapper.apply_pdf_template import TemplateError, render_pdf
-from wrapper.i18n import UnsupportedLocaleError, format_document_date, validate_locale
+from wrapper.i18n import format_document_date
 
 REPORTS_DIR = Path(os.getenv("DATA_DIR", "/app/data/reports"))
 TEMPLATE_DIR = Path(os.getenv("PDF_TEMPLATE_DIR", "/app/template"))
-CONFIGURATIONS_API_URL = os.getenv("CONFIGURATIONS_API_URL", "http://configurations-api:8000")
-PDF_CUSTOMER = os.getenv("PDF_CUSTOMER", "Cliente")
-PDF_DESCRIPTION = os.getenv("PDF_DESCRIPTION", "OpenShift Application Assessment")
-PDF_VERSION = os.getenv("PDF_VERSION", "1.0")
-PDF_STATUS = os.getenv("PDF_STATUS", "final")
-PDF_AUTHOR = os.getenv("PDF_AUTHOR", "Autor")
-PDF_PROJECT_MANAGER = os.getenv("PDF_PROJECT_MANAGER", "Gerente do projeto")
-PDF_CONFIDENTIALITY = os.getenv("PDF_CONFIDENTIALITY", "Confidencial")
+CONFIGURATIONS_API_URL = os.getenv(
+    "CONFIGURATIONS_API_URL", "http://configurations-api:8000"
+)
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_LEVELS = {
     "DEBUG": logging.DEBUG,
@@ -41,6 +45,7 @@ if LOG_LEVEL not in LOG_LEVELS:
 
 logger = logging.getLogger("uvicorn.error.kubeoptix")
 logger.setLevel(LOG_LEVELS[LOG_LEVEL])
+
 
 app = FastAPI(
     title="Assessment API",
@@ -60,37 +65,6 @@ async def health_check():
     return {"status": "ok"}
 
 
-async def fetch_report_locale() -> str:
-    """Fetch and validate the report locale from /system-settings.
-
-    The `language` field is treated as a BCP 47 locale and must be one of the
-    supported locales. No fallback is applied: a missing/invalid `language`
-    or an unavailable /system-settings endpoint raises an HTTPException,
-    following the same error-handling pattern used elsewhere in this API.
-    """
-    try:
-        async with httpx.AsyncClient(base_url=CONFIGURATIONS_API_URL, timeout=5.0) as client:
-            response = await client.get("/system-settings")
-            response.raise_for_status()
-            language = response.json().get("language")
-    except httpx.HTTPError as exc:
-        logger.exception("Failed to fetch system settings from configurations-api")
-        raise HTTPException(
-            status_code=503,
-            detail="Não foi possível obter as configurações do sistema em /system-settings",
-        ) from exc
-
-    try:
-        return validate_locale(language)
-    except UnsupportedLocaleError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-def current_document_date(locale: str) -> str:
-    current_date = datetime.now().astimezone()
-    return format_document_date(locale, current_date)
-
-
 def detect_logo_suffix(content: bytes, content_type: str) -> str | None:
     normalized_content_type = content_type.split(";", 1)[0].strip().lower()
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -104,149 +78,250 @@ def detect_logo_suffix(content: bytes, content_type: str) -> str | None:
     return None
 
 
-async def fetch_pdf_metadata(
-    document_name: str, version_number: str
-) -> tuple[
-    dict[str, str],
-    str | None,
-    list[dict[str, str]],
-    list[dict[str, str]],
-    list[dict[str, str]],
-    tuple[bytes, str] | None,
-]:
-    """De-para: customer/description/projectManager/author vêm de /documents e
-    /authors; version e status usam o versionNumber informado por parâmetro.
-    confidentiality permanece com o valor default. O conteúdo Markdown, antes
-    lido do arquivo .md salvo, agora vem de VersionResponse.markdownContent
-    para o versionNumber informado.
-    """
-    metadata = {
-        "customer": PDF_CUSTOMER,
-        "description": PDF_DESCRIPTION,
-        "version": version_number,
-        "status": version_number,
-        "author": PDF_AUTHOR,
-        "project_manager": PDF_PROJECT_MANAGER,
-    }
-    markdown_content: str | None = None
-    authors: list[dict[str, str]] = []
-    customers: list[dict[str, str]] = []
-    versions: list[dict[str, str]] = []
-    logo: tuple[bytes, str] | None = None
+MARKDOWN_IMAGE_RE = re.compile(r"(?P<prefix>!\[[^\]]*\]\()(?P<body>[^)]+)(?P<suffix>\))")
+MARKDOWN_REFERENCE_RE = re.compile(
+    r"^(?P<prefix>\[[^\]\r\n]+\]:[ \t]*)(?P<target><[^>\r\n]+>|[^ \t\r\n]+)",
+    re.MULTILINE,
+)
+HTML_IMAGE_RE = re.compile(
+    r"(?P<prefix><img\b[^>]*\bsrc=)(?P<quote>[\"'])(?P<target>[^\"']+)(?P=quote)",
+    re.IGNORECASE,
+)
 
+
+def snapshot_http_exception(exc: SnapshotContractError) -> HTTPException:
+    return HTTPException(
+        status_code=exc.status_code,
+        detail={"code": exc.code, "message": exc.detail},
+    )
+
+
+def snapshot_document_date(locale: str, value: str) -> str:
     try:
-        async with httpx.AsyncClient(base_url=CONFIGURATIONS_API_URL, timeout=5.0) as client:
-            versions_response = await client.get("/versions")
-            resolved_document_name: str | None = None
-            if versions_response.status_code == 200:
-                versions = [
-                    version
-                    for version in versions_response.json()
-                    if (
-                        isinstance(version.get("documentName"), str)
-                        and (
-                            version["documentName"] == document_name
-                            or version["documentName"].startswith(
-                                f"{document_name}::"
-                            )
-                        )
-                    )
-                ]
-                for version in versions:
-                    version_document_name = version.get("documentName")
-                    if (
-                        version_document_name
-                        and str(version.get("versionNumber")) == version_number
-                    ):
-                        resolved_document_name = version_document_name
-                        markdown_content = version.get("markdownContent")
-                        metadata["version_created_at"] = (
-                            version.get("createdAt")
-                            or version.get("created_at")
-                            or version.get("screated_at")
-                            or ""
-                        )
-                        break
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise SnapshotContractError(
+            422, "INVALID_MANIFEST", "Data do snapshot inválida"
+        ) from exc
+    return format_document_date(locale, parsed)
 
-            if resolved_document_name is None:
-                return metadata, None, authors, customers, versions, logo
 
-            document_response = await client.get(f"/documents/{resolved_document_name}")
-            if document_response.status_code == 200:
-                document = document_response.json()
-                metadata["customer"] = document.get("costumer") or metadata["customer"]
-                metadata["description"] = document.get("title") or metadata["description"]
-                metadata["project_manager"] = (
-                    document.get("projectManager") or metadata["project_manager"]
-                )
+def _workspace_resource_path(
+    target: str,
+    source_path: Path,
+    workspace: Path,
+) -> Path:
+    if target.startswith("/"):
+        resolved = Path(target).resolve()
+    else:
+        resolved = (source_path.parent / target).resolve()
+    if not resolved.is_relative_to(workspace.resolve()):
+        raise SnapshotContractError(
+            422, "INVALID_MANIFEST", "Referência de asset fora do snapshot"
+        )
+    if not resolved.is_file():
+        raise SnapshotContractError(
+            422, "INCOMPLETE_VERSION", "Asset referenciado ausente no snapshot"
+        )
+    return resolved
 
-                documents_response = await client.get("/documents")
-                report_documents = [document]
-                if documents_response.status_code == 200:
-                    report_documents = [
-                        item
-                        for item in documents_response.json()
-                        if item.get("documentName") == document_name
-                        or item.get("documentName", "").startswith(
-                            f"{document_name}::"
-                        )
-                    ]
 
-                author_ids = dict.fromkeys(
-                    item.get("authorId")
-                    for item in report_documents
-                    if item.get("authorId")
-                )
-                customer_ids = dict.fromkeys(
-                    item.get("costumersListId")
-                    for item in report_documents
-                    if item.get("costumersListId")
-                )
-                authors_by_id = {}
-                for author_id in author_ids:
-                    author_response = await client.get(f"/authors/{author_id}")
-                    if author_response.status_code == 200:
-                        author = author_response.json()
-                        authors_by_id[author_id] = author
-                        author_name = author.get("name")
-                        metadata["author"] = author_name or metadata["author"]
-                        authors.append(author)
+def _rewrite_markdown_resources(
+    content: str,
+    source_path: Path,
+    workspace: Path,
+) -> str:
+    def resolve_target(target: str, suffix: str = "") -> str:
+        normalized = target.strip()
+        if normalized.startswith("<") and normalized.endswith(">"):
+            normalized = normalized[1:-1]
+            wrapper = ("<", ">")
+        else:
+            wrapper = ("", "")
+        if (
+            not normalized
+            or normalized.startswith("#")
+            or normalized.lower().startswith("data:")
+        ):
+            return target + suffix
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", normalized):
+            raise SnapshotContractError(
+                422, "INVALID_MANIFEST", "Asset externo não autorizado no snapshot"
+            )
+        resolved = _workspace_resource_path(normalized, source_path, workspace)
+        return f"{wrapper[0]}{resolved}{wrapper[1]}{suffix}"
 
-                for customer_id in customer_ids:
-                    customer_response = await client.get(
-                        f"/costumers-list/{customer_id}"
-                    )
-                    if customer_response.status_code == 200:
-                        customers.append(customer_response.json())
+    def rewrite_image(match: re.Match[str]) -> str:
+        body = match.group("body").strip()
+        if body.startswith("<") and ">" in body:
+            target, remainder = body[1:].split(">", 1)
+            resolved = resolve_target(f"<{target}>")
+            rewritten = f"{resolved}{remainder}"
+        else:
+            parts = body.split(maxsplit=1)
+            suffix = f" {parts[1]}" if len(parts) == 2 else ""
+            rewritten = resolve_target(parts[0], suffix)
+        return f"{match.group('prefix')}{rewritten}{match.group('suffix')}"
 
-                author_id_by_document = {
-                    item.get("documentName"): item.get("authorId")
-                    for item in report_documents
-                }
-                for version in versions:
-                    version["author"] = authors_by_id.get(
-                        author_id_by_document.get(version.get("documentName"))
-                    )
+    def rewrite_reference(match: re.Match[str]) -> str:
+        target = match.group("target")
+        if (
+            target.startswith(("data:", "http:", "https:", "#"))
+            or target[1:-1].startswith(("data:", "http:", "https:", "#"))
+        ):
+            return match.group(0)
+        candidate = target[1:-1] if target.startswith("<") else target
+        source_candidate = (source_path.parent / candidate).resolve()
+        if not source_candidate.is_file() and not candidate.startswith("/"):
+            return match.group(0)
+        return f"{match.group('prefix')}{resolve_target(target)}"
 
-                logo_response = await client.get("/system-settings/logo")
-                if logo_response.status_code == 200:
-                    logo_suffix = detect_logo_suffix(
-                        logo_response.content,
-                        logo_response.headers.get("content-type", ""),
-                    )
-                    if logo_suffix:
-                        logo = (logo_response.content, logo_suffix)
-                    else:
-                        logger.warning("Ignoring unsupported system logo format")
-    except httpx.HTTPError:
-        logger.exception(
-            "Failed to fetch PDF metadata from configurations-api: "
-            "document_name=%s version_number=%s",
-            document_name,
-            version_number,
+    def rewrite_html(match: re.Match[str]) -> str:
+        resolved = resolve_target(match.group("target"))
+        return (
+            f"{match.group('prefix')}{match.group('quote')}"
+            f"{resolved}{match.group('quote')}"
         )
 
-    return metadata, markdown_content, authors, customers, versions, logo
+    content = MARKDOWN_IMAGE_RE.sub(rewrite_image, content)
+    content = MARKDOWN_REFERENCE_RE.sub(rewrite_reference, content)
+    return HTML_IMAGE_RE.sub(rewrite_html, content)
+
+
+def materialize_snapshot(
+    snapshot: VersionSnapshot,
+    workspace: Path,
+) -> tuple[Path, Path]:
+    for component in snapshot.components:
+        destination = workspace / component.path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(component.content)
+
+    report = next(
+        component for component in snapshot.components if component.kind == "report"
+    )
+    logo = next(
+        component for component in snapshot.components if component.kind == "logo"
+    )
+    markdown_components = [
+        component
+        for component in snapshot.components
+        if component.kind == "appendix"
+    ]
+    markdown_components.sort(key=lambda component: (component.ordinal, component.path))
+    source_components = [report, *markdown_components]
+    rendered_sections: list[str] = []
+    for component in source_components:
+        try:
+            content = component.content.decode("utf-8")
+        except UnicodeError as exc:
+            raise SnapshotContractError(
+                422,
+                "INVALID_MANIFEST",
+                "Componente Markdown não está codificado em UTF-8",
+            ) from exc
+        rendered_sections.append(
+            _rewrite_markdown_resources(
+                content,
+                workspace / component.path,
+                workspace,
+            )
+        )
+    combined_report = workspace / "snapshot-report.md"
+    combined_report.write_text(
+        "\n\n".join(section.strip() for section in rendered_sections if section.strip()),
+        encoding="utf-8",
+    )
+
+    logo_suffix = detect_logo_suffix(logo.content, logo.content_type)
+    if logo_suffix is None:
+        raise SnapshotContractError(
+            422, "INVALID_MANIFEST", "Formato de logomarca inválido no snapshot"
+        )
+    materialized_logo = workspace / f"snapshot-logo{logo_suffix}"
+    materialized_logo.write_bytes(logo.content)
+    return combined_report, materialized_logo
+
+
+async def render_snapshot_pdf(
+    version_id: str,
+    authorization: str | None,
+) -> FileResponse:
+    snapshot = await fetch_version_snapshot(
+        CONFIGURATIONS_API_URL, version_id, authorization
+    )
+    workspace = Path(tempfile.mkdtemp(prefix="version-snapshot-"))
+    try:
+        markdown_path, logo_path = materialize_snapshot(snapshot, workspace)
+        output_path = workspace / "report.pdf"
+        metadata = snapshot.metadata
+        versions = [
+            {
+                "versionNumber": metadata["version"],
+                "createdAt": metadata["created_at"],
+                "description": metadata["description"],
+            }
+        ]
+        await anyio.to_thread.run_sync(
+            render_pdf,
+            markdown_path,
+            output_path,
+            TEMPLATE_DIR,
+            metadata["customer"],
+            metadata["description"],
+            metadata["version"],
+            metadata["status"],
+            metadata["confidentiality"],
+            logo_path,
+            metadata["author"],
+            metadata["project_manager"],
+            snapshot_document_date(metadata["locale"], metadata["created_at"]),
+            versions,
+            metadata["authors"],
+            metadata["customers"],
+            metadata["locale"],
+            metadata["title"],
+            metadata["project"],
+            metadata["report_id"],
+            metadata["revision"],
+        )
+    except SnapshotContractError:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
+    except (TemplateError, OSError, UnicodeError, subprocess.TimeoutExpired):
+        shutil.rmtree(workspace, ignore_errors=True)
+        logger.error(
+            "Failed to render versioned PDF: error_type=%s",
+            "renderer",
+        )
+        raise SnapshotContractError(
+            503, "PDF_RENDER_FAILED", "Não foi possível renderizar o PDF"
+        ) from None
+
+    filename = re.sub(r"[^A-Za-z0-9._-]+", "-", metadata["title"]).strip("-")
+    return FileResponse(
+        output_path,
+        media_type="application/pdf",
+        filename=f"{filename or 'report'}.pdf",
+        background=BackgroundTask(
+            shutil.rmtree, workspace, ignore_errors=True
+        ),
+    )
+
+
+@app.get("/report/pdf", tags=["Reports"])
+async def get_report_pdf_by_version(
+    request: Request,
+    version_id: str = Query(
+        ..., alias="versionId", description="Identificador imutável da versão"
+    ),
+) -> FileResponse:
+    try:
+        return await render_snapshot_pdf(
+            version_id, request.headers.get("Authorization")
+        )
+    except SnapshotContractError as exc:
+        raise snapshot_http_exception(exc) from exc
 
 
 @app.api_route("/report/{filename}", methods=["PUT", "POST"])
@@ -357,88 +432,45 @@ async def get_report(
 
 @app.get("/report/{filename}/pdf")
 async def get_report_pdf(
-    filename: str = PathParameter(..., description="Nome do arquivo Markdown"),
-    version_number: str = Query(
-        ..., alias="versionNumber", description="Número da versão do documento"
+    request: Request,
+    filename: str = PathParameter(
+        ..., description="Nome Markdown legado ou identificador da versão"
+    ),
+    version_number: str | None = Query(
+        None, alias="versionNumber", description="Número da versão legada"
+    ),
+    version_id: str | None = Query(
+        None, alias="versionId", description="Identificador imutável da versão"
     ),
 ) -> FileResponse:
-    if Path(filename).name != filename or not filename.lower().endswith(".md"):
+    is_legacy_filename = filename.lower().endswith(".md")
+    authorization = request.headers.get("Authorization")
+    if not is_legacy_filename and version_number is None and version_id is None:
+        try:
+            return await render_snapshot_pdf(filename, authorization)
+        except SnapshotContractError as exc:
+            raise snapshot_http_exception(exc) from exc
+    if Path(filename).name != filename or not is_legacy_filename:
         raise HTTPException(
             status_code=400,
             detail="Informe somente o nome de um arquivo com extensão .md",
         )
-
-    locale = await fetch_report_locale()
-
-    document_name = Path(filename).stem
-    metadata, markdown_content, authors, customers, versions, logo = (
-        await fetch_pdf_metadata(document_name, version_number)
-    )
-    if markdown_content is None:
+    if (version_number is None) == (version_id is None):
         raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Versão {version_number} não encontrada para o documento "
-                f"{document_name}"
-            ),
+            status_code=400,
+            detail="Informe exatamente um entre versionId e versionNumber",
         )
-
-    temporary_md_fd, temporary_md_name = tempfile.mkstemp(
-        prefix=f"{document_name}-", suffix=".md"
-    )
-    with os.fdopen(temporary_md_fd, "w", encoding="utf-8") as temporary_md_file:
-        temporary_md_file.write(markdown_content)
-    temporary_md = Path(temporary_md_name)
-
-    temporary_logo = None
-    if logo:
-        temporary_logo_fd, temporary_logo_name = tempfile.mkstemp(suffix=logo[1])
-        with os.fdopen(temporary_logo_fd, "wb") as temporary_logo_file:
-            temporary_logo_file.write(logo[0])
-        temporary_logo = Path(temporary_logo_name)
-
-    temporary_fd, temporary_name = tempfile.mkstemp(
-        prefix=f"{document_name}-",
-        suffix=".pdf",
-    )
-    os.close(temporary_fd)
-    temporary_pdf = Path(temporary_name)
+    document_name = Path(filename).stem
     try:
-        await anyio.to_thread.run_sync(
-            render_pdf,
-            temporary_md,
-            temporary_pdf,
-            TEMPLATE_DIR,
-            metadata["customer"],
-            metadata["description"],
-            metadata["version"],
-            metadata["status"],
-            PDF_CONFIDENTIALITY,
-            temporary_logo,
-            metadata["author"],
-            metadata["project_manager"],
-            current_document_date(locale),
-            versions,
-            authors,
-            customers,
-            locale,
-        )
-    except TemplateError as exc:
-        temporary_pdf.unlink(missing_ok=True)
-        logger.exception("Failed to render PDF: filename=%s", filename)
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except BaseException:
-        temporary_pdf.unlink(missing_ok=True)
-        raise
-    finally:
-        temporary_md.unlink(missing_ok=True)
-        if temporary_logo:
-            temporary_logo.unlink(missing_ok=True)
-
-    pdf_filename = f"{document_name}.pdf"
-    return FileResponse(
-        temporary_pdf,
-        media_type="application/pdf",
-        filename=pdf_filename,
-        background=BackgroundTask(temporary_pdf.unlink, missing_ok=True),
-    )
+        if version_id is not None:
+            resolved_version_id = version_id
+        else:
+            resolved_version_id = await resolve_legacy_version_id(
+                CONFIGURATIONS_API_URL,
+                document_name,
+                version_number or "",
+                authorization,
+            )
+        return await render_snapshot_pdf(resolved_version_id, authorization)
+    except SnapshotContractError as exc:
+        raise snapshot_http_exception(exc) from exc
