@@ -54,6 +54,8 @@ flowchart LR
 
 - `src/api.py`: FastAPI entrypoint
 - `src/pdf_report/`: request models, Markdown parsing, templates, styles, and WeasyPrint rendering
+- `pdf_generator/`: report metadata models and analyzer manifest/bundle loading
+- `assets/default-logo.svg`: default corporate logo used when metadata does not provide an existing logo
 - `helm/kubeoptix-reporter/`: Helm chart for deployment
 - `install.sh`: validates access to OpenShift, installs or upgrades the Helm release, starts the build, and waits for the rollout
 - `pyproject.toml`: runtime and test dependencies

@@ -26,6 +26,8 @@ RUN dnf install -y \
 COPY pyproject.toml /app/pyproject.toml
 
 COPY src/ /app/src/
+COPY pdf_generator/ /app/pdf_generator/
+COPY assets/ /app/assets/
 
 RUN python3 -m pip install --no-cache-dir . \
     && chgrp -R 0 /app \

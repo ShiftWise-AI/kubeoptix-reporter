@@ -23,5 +23,9 @@ test = [
     "pytest>=8.3",
 ]
 
-[tool.setuptools]
-py-modules = []
+[tool.setuptools.packages.find]
+include = ["pdf_generator*", "src*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"src.pdf_report" = ["templates/*"]
