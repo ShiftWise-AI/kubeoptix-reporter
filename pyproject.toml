@@ -28,4 +28,5 @@ include = ["pdf_generator*", "src*"]
 namespaces = true
 
 [tool.setuptools.package-data]
+"pdf_generator" = ["templates/*"]
 "src.pdf_report" = ["templates/*"]
