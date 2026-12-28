@@ -86,7 +86,7 @@ The provided `Containerfile` uses Red Hat UBI 9 with Python 3.11 and installs th
 3. Start the API locally:
 
    ```bash
-   uvicorn src.api:app --host 0.0.0.0 --port 8000 --reload
+   python3 -m uvicorn src.api:app --host 0.0.0.0 --port 8000 --reload
    ```
 
 4. Validate the service:
