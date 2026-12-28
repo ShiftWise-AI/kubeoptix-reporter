@@ -24,7 +24,7 @@ from src.version_snapshot import (
     fetch_version_snapshot,
     resolve_legacy_version_id,
 )
-from wrapper.apply_pdf_template import strip_yaml_front_matter
+from wrapper.apply_pdf_template import YAML_FRONT_MATTER_RE, strip_yaml_front_matter
 from wrapper.i18n import format_document_date, translate
 
 REPORTS_DIR = Path(os.getenv("DATA_DIR", "/app/data/reports"))
@@ -589,6 +589,93 @@ async def render_snapshot_pdf(
     )
 
 
+def _stored_report_markdown(
+    report_path: Path, workspace: Path
+) -> tuple[Path, ReportMetadata]:
+    content = report_path.read_text(encoding="utf-8")
+    appendix_path = report_path.with_name(f"{report_path.stem}_appendix.md")
+    if appendix_path.is_file():
+        appendix = appendix_path.read_text(encoding="utf-8")
+        content = f"{content.rstrip()}\n\n{appendix.lstrip()}"
+
+    front_matter = YAML_FRONT_MATTER_RE.match(content)
+    locale_match = (
+        re.search(
+            r"(?m)^lang:[ \t]*[\"']?([^\"'\s#]+)",
+            front_matter.group(0),
+        )
+        if front_matter is not None
+        else None
+    )
+    locale = locale_match.group(1) if locale_match is not None else "en-US"
+    body = strip_yaml_front_matter(content)
+    title_match = re.search(r"(?m)^#[ \t]+(.+?)[ \t]*$", body)
+    title = (
+        MARKDOWN_INLINE_MARKUP_RE.sub("", title_match.group(1)).strip()
+        if title_match is not None
+        else report_path.stem
+    )
+    metadata = ReportMetadata(
+        title=title,
+        subtitle=report_path.stem,
+        locale=locale,
+    )
+    combined_path = workspace / report_path.name
+    combined_path.write_text(content, encoding="utf-8")
+    return combined_path, metadata
+
+
+async def render_stored_pdf(filename: str) -> FileResponse:
+    reports_dir = REPORTS_DIR.resolve()
+    report_path = (reports_dir / filename).resolve()
+    if (
+        Path(filename).name != filename
+        or not filename.lower().endswith(".md")
+        or not report_path.is_relative_to(reports_dir)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Informe somente o nome de um arquivo com extensão .md",
+        )
+    if not report_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Arquivo não encontrado: {filename}",
+        )
+
+    workspace = Path(tempfile.mkdtemp(prefix="stored-report-"))
+    try:
+        markdown_path, metadata = await anyio.to_thread.run_sync(
+            _stored_report_markdown,
+            report_path,
+            workspace,
+        )
+        output_path = workspace / f"{report_path.stem}.pdf"
+        generator = ReportPDFGenerator(
+            metadata,
+            markdown_path,
+            base_url=reports_dir,
+        )
+        await anyio.to_thread.run_sync(generator.generate_pdf, output_path)
+    except (ReportRenderError, ValueError, OSError, UnicodeError) as exc:
+        shutil.rmtree(workspace, ignore_errors=True)
+        logger.error(
+            "Failed to render stored PDF: error_type=%s",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível renderizar o PDF",
+        ) from exc
+
+    return FileResponse(
+        output_path,
+        media_type="application/pdf",
+        filename=f"{report_path.stem}.pdf",
+        background=BackgroundTask(shutil.rmtree, workspace, ignore_errors=True),
+    )
+
+
 @app.get("/report/pdf", tags=["Reports"])
 async def get_report_pdf_by_version(
     request: Request,
@@ -725,6 +812,8 @@ async def get_report_pdf(
 ) -> FileResponse:
     is_legacy_filename = filename.lower().endswith(".md")
     authorization = request.headers.get("Authorization")
+    if is_legacy_filename and version_number is None and version_id is None:
+        return await render_stored_pdf(filename)
     if not is_legacy_filename and version_number is None and version_id is None:
         try:
             return await render_snapshot_pdf(filename, authorization)

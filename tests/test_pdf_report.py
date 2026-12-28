@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
+from src.api import _stored_report_markdown
 from src.pdf_report import ReportMetadata, ReportPDFGenerator
 
 PNG_BYTES = base64.b64decode(
@@ -197,6 +198,48 @@ def test_render_pdf_generates_pdf_file(tmp_path: Path) -> None:
     content = output.read_bytes()
     assert content.startswith(b"%PDF-")
     assert len(content) > 1000
+
+
+def test_stored_report_combines_matching_appendix(tmp_path: Path) -> None:
+    reports_dir = tmp_path / "reports"
+    workspace = tmp_path / "workspace"
+    reports_dir.mkdir()
+    workspace.mkdir()
+    report_path = reports_dir / "assessment.md"
+    report_path.write_text(
+        """---
+title: "Stored report"
+lang: pt-BR
+---
+
+# Relatório armazenado
+
+Corpo visível.
+""",
+        encoding="utf-8",
+    )
+    report_path.with_name("assessment_appendix.md").write_text(
+        """# Apêndices
+
+## Apêndice A
+
+| Source ID | Domain/object | Resource | File or endpoint | Field/path | Collected/freshness | Findings |
+| --- | --- | --- | --- | --- | --- | --- |
+| `S-001` | application | Pod | `long/path/manifest.json` | `status` | Agora | — |
+""",
+        encoding="utf-8",
+    )
+
+    combined_path, metadata = _stored_report_markdown(report_path, workspace)
+    generator = ReportPDFGenerator(metadata, combined_path, base_url=reports_dir)
+    html = generator.render_html()
+
+    assert metadata.title == "Relatório armazenado"
+    assert metadata.locale == "pt-BR"
+    assert "Corpo visível." in html
+    assert "Source ID" in html
+    assert "S-001" in html
+    assert 'class="report-section appendix landscape"' in html
 
 
 def test_institutional_pages_precede_toc_and_include_governance_data() -> None:

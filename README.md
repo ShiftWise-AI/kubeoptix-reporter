@@ -194,6 +194,14 @@ GET /report/{filename}/pdf?versionNumber=1.0
 
 It resolves exactly one `versionId` before rendering. Zero matches return `404`; ambiguous aliases return `409`.
 
+Reports stored directly in `DATA_DIR` can be rendered with:
+
+```http
+GET /report/{filename}/pdf
+```
+
+When a matching `{filename-stem}_appendix.md` exists, it is appended automatically. Relative assets are resolved from `DATA_DIR`.
+
 The configurations API must be reachable from the reporter container. Its default base URL is `http://configurations-api:8000`.
 
 ### Report localization (i18n)
