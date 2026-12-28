@@ -126,10 +126,17 @@ class ReportPDFGenerator:
         parser = self._markdown_parser()
         sections: list[ReportSection] = []
         used_ids: dict[str, int] = {}
+        appendix_level: int | None = None
         for index, (markdown, level, raw_title) in enumerate(
             self._section_chunks(self.markdown), start=1
         ):
             title = INLINE_MARKUP_RE.sub("", raw_title).strip() or f"Section {index}"
+            if appendix_level is not None and level <= appendix_level:
+                appendix_level = None
+            title_is_appendix = bool(APPENDIX_RE.search(title))
+            is_appendix = appendix_level is not None or title_is_appendix
+            if title_is_appendix and appendix_level is None:
+                appendix_level = level
             root_id = self._slug(title)
             occurrence = used_ids.get(root_id, 0)
             used_ids[root_id] = occurrence + 1
@@ -151,7 +158,7 @@ class ReportPDFGenerator:
                     title=title,
                     level=level,
                     content_html=parser.renderer.render(tokens, parser.options, {}),
-                    is_appendix=bool(APPENDIX_RE.search(title)),
+                    is_appendix=is_appendix,
                 )
             )
         return sections

@@ -9,6 +9,10 @@
   }
 }
 
+@page landscape {
+  size: A4 landscape;
+}
+
 @page cover {
   @top-left { content: none; }
   @top-center { content: none; }
@@ -95,6 +99,7 @@ a { color: #184eb2; text-decoration: none; }
 
 .report-section { break-before: page; }
 .report-section:first-child { break-before: auto; }
+.report-section.appendix { page: landscape; }
 .report-section > h1:first-child { margin-top: 0; }
 .section-anchor { display: block; height: 0; }
 
@@ -119,6 +124,17 @@ th, td {
 th { background: #0a2e5a; color: #fff; font-weight: 700; }
 tbody tr:nth-child(even) { background: #f4f7fb; }
 
+.appendix table {
+  font-size: 7.2pt;
+  margin-top: 3mm;
+}
+.appendix th,
+.appendix td {
+  overflow-wrap: anywhere;
+  padding: 1.4mm 1.1mm;
+  word-break: break-all;
+}
+
 code, pre { font-family: "DejaVu Sans Mono", monospace; }
 code {
   background: #f3f7fc;
@@ -129,6 +145,11 @@ code {
   overflow-wrap: anywhere;
   padding: .2mm .6mm;
   white-space: normal;
+}
+.appendix td code {
+  font-size: 7pt;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 pre {
   background: #f3f7fc;

@@ -138,6 +138,53 @@ def test_toc_links_hierarchical_unique_heading_ids() -> None:
     assert "content: leader('.') target-counter(attr(href), page);" in html
 
 
+def test_appendix_hierarchy_uses_landscape_table_layout() -> None:
+    generator = ReportPDFGenerator(
+        _metadata(),
+        """# Summary
+
+Report content.
+
+# Appendices
+
+## Source evidence register
+
+| Source ID | Domain/object | Resource | File or endpoint | Field/path | Collected/freshness | Findings |
+| --- | --- | --- | --- | --- | --- | --- |
+| `S-001` | `applications` | Pod | `_collection-metadata/run-4dfa-manifest/manifest.json` | `status.metadata` | 2026-12-28 | Valid |
+
+### Collection details
+
+Additional evidence.
+
+# Notes
+
+Not part of the appendix.
+""",
+    )
+
+    sections = generator.parse_sections()
+    html = generator.render_html()
+
+    assert [
+        (section.title, section.is_appendix) for section in sections
+    ] == [
+        ("Summary", False),
+        ("Appendices", True),
+        ("Source evidence register", True),
+        ("Collection details", True),
+        ("Notes", False),
+    ]
+    assert "@page landscape {" in html
+    assert "size: A4 landscape;" in html
+    assert ".report-section.appendix {" in html
+    assert "page: landscape;" in html
+    assert "thead { display: table-header-group; }" in html
+    assert "tr { break-inside: avoid; }" in html
+    assert "overflow-wrap: anywhere;" in html
+    assert 'class="report-section appendix"' in html
+
+
 def test_render_pdf_generates_pdf_file(tmp_path: Path) -> None:
     output = tmp_path / "report.pdf"
 
