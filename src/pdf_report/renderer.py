@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -32,6 +33,14 @@ APPENDIX_RE = re.compile(
 
 class ReportRenderError(RuntimeError):
     pass
+
+
+@dataclass
+class TableOfContentsEntry:
+    id: str
+    title: str
+    level: int
+    children: list["TableOfContentsEntry"] = field(default_factory=list)
 
 
 class ReportPDFGenerator:
@@ -125,16 +134,50 @@ class ReportPDFGenerator:
             occurrence = used_ids.get(root_id, 0)
             used_ids[root_id] = occurrence + 1
             section_id = f"{root_id}-{occurrence + 1}" if occurrence else root_id
+            tokens = parser.parse(markdown)
+            heading_token = next(
+                (
+                    token
+                    for token in tokens
+                    if token.type == "heading_open" and token.tag == f"h{level}"
+                ),
+                None,
+            )
+            if heading_token is not None:
+                heading_token.attrSet("id", section_id)
             sections.append(
                 ReportSection(
                     id=section_id,
                     title=title,
                     level=level,
-                    content_html=parser.render(markdown),
+                    content_html=parser.renderer.render(tokens, parser.options, {}),
                     is_appendix=bool(APPENDIX_RE.search(title)),
                 )
             )
         return sections
+
+    @staticmethod
+    def _table_of_contents(
+        sections: list[ReportSection],
+    ) -> list[TableOfContentsEntry]:
+        roots: list[TableOfContentsEntry] = []
+        parents: list[TableOfContentsEntry] = []
+        for section in sections:
+            if section.level > 3:
+                continue
+            entry = TableOfContentsEntry(
+                id=section.id,
+                title=section.title,
+                level=section.level,
+            )
+            while parents and parents[-1].level >= entry.level:
+                parents.pop()
+            if parents:
+                parents[-1].children.append(entry)
+            else:
+                roots.append(entry)
+            parents.append(entry)
+        return roots
 
     def _template_context(self) -> dict[str, Any]:
         sections = self.parse_sections()
@@ -163,6 +206,7 @@ class ReportPDFGenerator:
         )
         return {
             "report": metadata,
+            "toc": self._table_of_contents(sections),
             "logo_data_uri": metadata.logo_data_uri(),
             "generation_date": generation_date,
             "current_version": current_version,

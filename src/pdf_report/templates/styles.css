@@ -52,9 +52,14 @@ body { margin: 0; line-height: 1.48; }
 .cover-meta dd { margin: 0; }
 
 .toc, .governance-page, .terms { break-before: page; }
+.toc { break-after: page; }
 .toc ol { list-style: none; padding-left: 0; }
-.toc li { border-bottom: 1px dotted #b8c8db; margin: 0; padding: 2mm 0; }
-.toc-level-2 { margin-left: 8mm !important; }
+.toc ol ol { margin: 1mm 0 0 7mm; }
+.toc li { margin: 0; padding: 1.4mm 0; }
+.toc a { display: block; }
+.toc a::after {
+  content: leader('.') target-counter(attr(href), page);
+}
 
 h1, h2, h3, h4, h5, h6 { color: #0a2e5a; font-weight: 700; line-height: 1.2; break-after: avoid; }
 h1 { border-bottom: 1.5px solid #1f68da; font-size: 22pt; margin: 0 0 7mm; padding-bottom: 2mm; }

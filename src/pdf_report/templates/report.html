@@ -91,14 +91,22 @@
     </table>
   </section>
 
-  {% if report.sections %}
-  <nav class="toc">
-    <h1>{{ labels.toc }}</h1>
+  {% if toc %}
+  {% macro render_toc(entries) %}
     <ol>
-      {% for section in report.sections if section.level <= 2 %}
-      <li class="toc-level-{{ section.level }}"><a href="#{{ section.id }}">{{ section.title }}</a></li>
+      {% for entry in entries %}
+      <li class="toc-level-{{ entry.level }}">
+        <a href="#{{ entry.id }}">{{ entry.title }}</a>
+        {% if entry.children %}
+        {{ render_toc(entry.children) }}
+        {% endif %}
+      </li>
       {% endfor %}
     </ol>
+  {% endmacro %}
+  <nav class="toc">
+    <h1>{{ labels.toc }}</h1>
+    {{ render_toc(toc) }}
   </nav>
   {% endif %}
 

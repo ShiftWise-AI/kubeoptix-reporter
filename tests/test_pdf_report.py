@@ -1,4 +1,5 @@
 import base64
+import re
 from io import BytesIO
 from pathlib import Path
 
@@ -85,6 +86,56 @@ def test_render_html_preserves_tables_and_inline_code() -> None:
     assert html.count("<td") >= 14
     assert "Kubernetes Assessment" in html
     assert "{{ report." not in html
+
+
+def test_toc_links_hierarchical_unique_heading_ids() -> None:
+    sections = ReportPDFGenerator(
+        _metadata(),
+        """# Summary
+
+## Evidence
+
+### Evidence
+
+# Appendices
+
+## Appendix A — Source and evidence register
+""",
+    ).parse_sections()
+    html = ReportPDFGenerator(
+        _metadata(),
+        """# Summary
+
+## Evidence
+
+### Evidence
+
+# Appendices
+
+## Appendix A — Source and evidence register
+""",
+    ).render_html()
+
+    assert [section.id for section in sections] == [
+        "summary",
+        "evidence",
+        "evidence-2",
+        "appendices",
+        "appendix-a-source-and-evidence-register",
+    ]
+    assert '<h1 id="summary">' in html
+    assert '<h2 id="evidence">' in html
+    assert '<h3 id="evidence-2">' in html
+    assert '<a href="#evidence-2">Evidence</a>' in html
+    assert '<a href="#appendix-a-source-and-evidence-register">' in html
+    assert re.search(
+        r'<li class="toc-level-1">.*?<a href="#summary">Summary</a>.*?<ol>'
+        r'.*?<li class="toc-level-2">.*?<a href="#evidence">Evidence</a>.*?<ol>'
+        r'.*?<li class="toc-level-3">',
+        html,
+        re.DOTALL,
+    )
+    assert "content: leader('.') target-counter(attr(href), page);" in html
 
 
 def test_render_pdf_generates_pdf_file(tmp_path: Path) -> None:
