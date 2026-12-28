@@ -87,12 +87,64 @@ def _records(value: Any, field: str) -> list[dict[str, str]]:
             )
         record = {
             key: str(item[key])
-            for key in ("name", "displayName", "position", "email")
+            for key in (
+                "name",
+                "displayName",
+                "position",
+                "role",
+                "email",
+                "organization",
+                "department",
+                "company",
+                "contact_email",
+                "contactEmail",
+                "contract_id",
+                "contractId",
+            )
             if item.get(key) is not None
         }
         if "name" not in record and "displayName" in record:
             record["name"] = record["displayName"]
         records.append(record)
+    return records
+
+
+def _version_records(value: Any) -> list[dict[str, str]]:
+    if value is None:
+        return []
+    values = value if isinstance(value, list) else [value]
+    records: list[dict[str, str]] = []
+    for item in values:
+        if not isinstance(item, dict):
+            raise SnapshotContractError(
+                422, "INVALID_MANIFEST", "Campo inválido: metadata.versionHistory"
+            )
+        author = item.get("author")
+        if isinstance(author, dict):
+            author = _first_value(author.get("name"), author.get("displayName"))
+        record = {
+            "version": str(
+                _first_value(
+                    item.get("version"),
+                    item.get("versionNumber"),
+                    item.get("revision"),
+                )
+                or ""
+            ),
+            "date": str(
+                _first_value(
+                    item.get("date"),
+                    item.get("createdAt"),
+                    item.get("created_at"),
+                    item.get("publishedAt"),
+                )
+                or ""
+            ),
+            "author": str(author or ""),
+            "description": str(item.get("description") or ""),
+        }
+        if record["version"]:
+            records.append(record)
     return records
 
 
@@ -458,6 +510,29 @@ def _normalize_metadata(
             logo_reference.get("logicalPath"),
             logo_reference.get("componentId"),
         )
+    version_history = _version_records(
+        _first_value(
+            metadata.get("versionHistory"),
+            metadata.get("version_history"),
+            metadata.get("versions"),
+        )
+    )
+    if not version_history:
+        version_history = [
+            {
+                "version": version,
+                "date": created_at,
+                "author": next(
+                    (item.get("name") for item in authors if item.get("name")), ""
+                ),
+                "description": str(
+                    _first_value(
+                        metadata.get("description"), metadata.get("summary"), ""
+                    )
+                    or ""
+                ),
+            }
+        ]
     return {
         "title": title,
         "description": str(
@@ -474,6 +549,7 @@ def _normalize_metadata(
         "locale": locale,
         "version": version,
         "revision": str(_first_value(metadata.get("revision"), version) or version),
+        "version_history": version_history,
         "status": status,
         "created_at": created_at,
         "confidentiality": str(

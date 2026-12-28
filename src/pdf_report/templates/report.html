@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="{{ report.locale }}">
+<head>
+  <meta charset="utf-8">
+  <title>{{ report.title }}</title>
+  <style>{{ styles | safe }}</style>
+</head>
+<body>
+  <header class="running-header">
+    <span>{{ report.title }}</span>
+    <span>{{ report.status }}</span>
+  </header>
+  <footer class="running-footer">
+    <span>{{ report.customer.company or report.customer.name }}{% if report.confidentiality %} · {{ report.confidentiality }}{% endif %}</span>
+    <span>{{ report.report_id }}{% if report.revision %} · {{ labels.document.revision }} {{ report.revision }}{% endif %}</span>
+    <span class="page-number"></span>
+  </footer>
+  <section class="cover">
+    {% if logo_data_uri %}
+    <img class="cover-logo" src="{{ logo_data_uri }}" alt="">
+    {% endif %}
+    <p class="eyebrow">{{ report.customer.company or report.customer.name or report.project }}</p>
+    <h1>{{ report.title }}</h1>
+    <p class="subtitle">{{ report.subtitle }}</p>
+    <dl class="cover-meta">
+      {% if report.project %}<div><dt>{{ labels.document.project }}</dt><dd>{{ report.project }}</dd></div>{% endif %}
+      {% if report.project_manager %}<div><dt>{{ labels.document.manager }}</dt><dd>{{ report.project_manager }}</dd></div>{% endif %}
+      {% if report.document_date %}<div><dt>{{ labels.document.date }}</dt><dd>{{ report.document_date }}</dd></div>{% endif %}
+      {% if report.status %}<div><dt>{{ labels.document.status }}</dt><dd>{{ report.status }}</dd></div>{% endif %}
+    </dl>
+  </section>
+
+  {% if report.sections %}
+  <nav class="toc">
+    <h1>{{ labels.toc }}</h1>
+    <ol>
+      {% for section in report.sections if section.level <= 2 %}
+      <li class="toc-level-{{ section.level }}"><a href="#{{ section.id }}">{{ section.title }}</a></li>
+      {% endfor %}
+    </ol>
+  </nav>
+  {% endif %}
+
+  {% if report.authors or report.customer_list %}
+  <section class="metadata-section">
+    <h1>{{ labels.participants.heading }}</h1>
+    {% if report.authors %}
+    <h2>{{ labels.participants.provider_heading }}</h2>
+    <table>
+      <thead><tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.participants.col_email }}</th><th>{{ labels.document.organization }}</th></tr></thead>
+      <tbody>
+        {% for author in report.authors %}
+        <tr><td>{{ author.name }}</td><td>{{ author.role }}</td><td>{{ author.email }}</td><td>{{ author.organization }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if report.customer_list %}
+    <h2>{{ report.customer.company or report.customer.name }}</h2>
+    <table>
+      <thead><tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.document.department }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.participants.col_email }}</th></tr></thead>
+      <tbody>
+        {% for stakeholder in report.customer_list %}
+        <tr><td>{{ stakeholder.name }}</td><td>{{ stakeholder.department }}</td><td>{{ stakeholder.role }}</td><td>{{ stakeholder.email }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if report.version_history %}
+  <section class="metadata-section">
+    <h1>{{ labels.version_history.heading }}</h1>
+    <table>
+      <thead>
+        <tr><th>{{ labels.version_history.col_version }}</th><th>{{ labels.version_history.col_date }}</th><th>{{ labels.version_history.col_contribution }}</th><th>{{ labels.version_history.col_description }}</th></tr>
+      </thead>
+      <tbody>
+        {% for version in report.version_history %}
+        <tr><td><code>{{ version.version }}</code></td><td>{{ version.date }}</td><td>{{ version.author }}</td><td>{{ version.description }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  <main class="report-content">
+    {% for section in report.sections %}
+    <section id="{{ section.id }}" class="report-section{% if section.is_appendix %} appendix{% endif %}">
+      {{ section.content_html | safe }}
+    </section>
+    {% endfor %}
+  </main>
+
+  <section class="terms">
+    <h1>{{ labels.terms.heading }}</h1>
+    {% for paragraph in labels.terms.paragraphs %}
+    <p>{{ paragraph }}</p>
+    {% endfor %}
+  </section>
+</body>
+</html>

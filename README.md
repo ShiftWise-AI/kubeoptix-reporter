@@ -53,14 +53,15 @@ flowchart LR
 ### Project Structure
 
 - `src/api.py`: API layer that stores Markdown files and renders PDFs
+- `src/pdf_report/`: validated report models, Markdown parsing, Jinja2 templates, CSS, and WeasyPrint PDF rendering
 - `wrapper/`: conversion and formatting utilities
   - `md2pdf.py`: convert Markdown to PDF
   - `md2docx.py`: convert Markdown to DOCX
   - `md2excel.py`: convert Markdown tables to Excel worksheets
   - `md2images.py`: extract images from Markdown and convert them to PNG
-  - `apply_pdf_template.py`: applies the report template and generates the final PDF
+  - `apply_pdf_template.py`: compatibility adapter for the modular PDF renderer
   - `i18n/`: locale catalogs and rendering helpers used to localize the generated report (`pt-BR`, `en-US`, `es-ES`, `it-IT`)
-- `template/`: the ShiftWise PDF theme and logo
+- `template/`: bundled fallback logo
 - `helm/kubeoptix-reporter/`: Helm chart for deployment
 - `install.sh`: validates access to OpenShift, installs or upgrades the Helm release, starts the build, and waits for the rollout
 - `requeriments.txt`: pinned Python runtime dependencies
@@ -72,10 +73,9 @@ flowchart LR
 - local PDF generation requires the tools used by the selected wrapper:
    - `pandoc` (the API can use the bundled copy supplied by `pypandoc_binary`)
    - `weasyprint` for `wrapper/md2pdf.py`
-   - Ruby and the `asciidoctor-pdf` and `rouge` gems for the ShiftWise AI template renderer
    - `cairosvg`, Pillow, and the other Python packages in `requeriments.txt` for template image processing
 
-The provided `Containerfile` installs Python, Ruby, the required native libraries, Python dependencies, and the `asciidoctor-pdf` and `rouge` gems. The local host still needs any commands required by the wrapper being run.
+The provided `Containerfile` installs Python, the required native libraries, Python dependencies, and DejaVu fonts.
 
 ## Quick Start
 
@@ -216,7 +216,7 @@ python wrapper/md2pdf.py input.md output.pdf
 python wrapper/md2pdf.py ./docs ./pdf-output
 ```
 
-This standalone wrapper uses Pandoc with WeasyPrint and is separate from the API's ShiftWise AI template flow.
+This standalone wrapper uses the same Jinja2, Markdown, and WeasyPrint pipeline as the API.
 
 ### Convert Markdown to DOCX
 
@@ -238,7 +238,7 @@ python wrapper/md2excel.py --md-file report.md --files-dir ./files --inventory-e
 
 ### PDF generation details
 
-The PDF renderer strips each component's YAML front matter, preserves manifest ordering, and combines the snapshot report and appendices into localized, linked sections. It materializes only manifest-authorized assets and embedded PNG data URIs, then applies the ShiftWise AI report template to generate an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) using the snapshot locale. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
+The PDF renderer strips YAML front matter, preserves manifest ordering, and combines the report and appendices into localized linked sections. Markdown is parsed into HTML with table and inline-code support, rendered through [`src/pdf_report/templates/report.html`](src/pdf_report/templates/report.html) and [`src/pdf_report/templates/styles.css`](src/pdf_report/templates/styles.css), then exported as A4 PDF by WeasyPrint. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n), and metadata is validated by Pydantic before rendering.
 
 ## Development & Testing
 

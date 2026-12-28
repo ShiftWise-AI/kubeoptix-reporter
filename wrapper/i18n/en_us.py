@@ -21,6 +21,15 @@ MESSAGES = {
         "December",
     ),
     "document_date_format": "{month} {year}",
+    "document_labels": {
+        "project": "Project",
+        "manager": "Manager",
+        "date": "Date",
+        "status": "Status",
+        "organization": "Organization",
+        "department": "Department",
+        "revision": "revision",
+    },
     "participants": {
         "heading": "Project Participants",
         "provider_heading": "ShiftWise AI",

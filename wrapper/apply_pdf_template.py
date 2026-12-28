@@ -8,7 +8,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -555,67 +554,42 @@ def render_pdf(
     report_id: str | None = None,
     revision: str | None = None,
 ) -> None:
+    from src.pdf_report import ReportMetadata, ReportPDFGenerator, ReportRenderError
+
     try:
-        locale = i18n.validate_locale(locale)
-    except i18n.UnsupportedLocaleError as exc:
-        raise TemplateError(str(exc)) from exc
-
-    theme = template_dir / "styles" / "pdf" / "shiftwise-theme.yml"
-    brand_logo = template_dir / "styles" / "pdf" / "shiftwise-logo.png"
-    if not theme.is_file():
-        raise TemplateError(f"Tema nao encontrado: {theme}")
-    if not brand_logo.is_file():
-        raise TemplateError(f"Logomarca nao encontrada: {brand_logo}")
-
-    resolve_pandoc()
-    asciidoctor_command = resolve_asciidoctor_pdf()
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="assessment_pdf_") as temp_name:
-        temp_dir = Path(temp_name)
-        prepared_path = prepare_markdown(markdown_path, temp_dir)
-        asciidoc_path = temp_dir / f"{markdown_path.stem}.adoc"
-        normalized_logo = None
-        if company_logo:
-            normalized_logo = temp_dir / "customer-logo.png"
-            normalize_company_logo(company_logo, normalized_logo)
-        convert_to_asciidoc(
-            prepared_path,
-            asciidoc_path,
-            template_dir,
-            markdown_path.parent,
-            customer,
-            description,
-            version,
-            status,
-            confidentiality,
-            normalized_logo,
-            author,
-            project_manager,
-            document_date,
-            versions or [{"versionNumber": version, "createdAt": ""}],
-            authors or [],
-            customers or [],
-            locale,
-            document_title,
-            project,
-            report_id,
-            revision,
-        )
-        run_command(
-            asciidoctor_command
-            + [
-                str(asciidoc_path),
-                "--safe-mode=unsafe",
-                "--base-dir",
-                str(markdown_path.parent),
-                "--destination-dir",
-                str(output_path.parent),
-                "--out-file",
-                output_path.name,
+        selected_logo = company_logo or template_dir / "styles" / "pdf" / "shiftwise-logo.png"
+        stakeholder_records = customers or [{"name": customer}]
+        metadata = ReportMetadata(
+            title=document_title or description,
+            subtitle=project or description,
+            logo_path=selected_logo if selected_logo.is_file() else company_logo,
+            authors=authors or ([{"name": author}] if author else []),
+            customer=stakeholder_records[0],
+            customer_list=stakeholder_records,
+            version_history=versions or [
+                {
+                    "version": version,
+                    "date": document_date or "",
+                    "author": author or "",
+                    "description": description,
+                }
             ],
-            timeout=300,
+            locale=locale,
+            status=status,
+            confidentiality=confidentiality,
+            document_date=document_date or "",
+            project=project or "",
+            project_manager=project_manager or "",
+            report_id=report_id or "",
+            revision=revision or version,
         )
+        ReportPDFGenerator(
+            metadata,
+            markdown_path,
+            base_url=markdown_path.parent,
+        ).generate_pdf(output_path)
+    except (OSError, ValueError, ReportRenderError) as exc:
+        raise TemplateError(str(exc)) from exc
 
 
 def parse_args() -> argparse.Namespace:

@@ -1,0 +1,181 @@
+import re
+from pathlib import Path
+from typing import Any, cast
+from unicodedata import normalize
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markdown_it import MarkdownIt
+from weasyprint import HTML
+
+from src.pdf_report.models import ReportMetadata, ReportSection
+from wrapper.i18n import translate
+
+FRONT_MATTER_RE = re.compile(
+    r"\A\ufeff?---[ \t]*\r?\n.*?\r?\n(?:---|\.\.\.)[ \t]*\r?\n",
+    re.DOTALL,
+)
+ANCHOR_MARKER_RE = re.compile(
+    r"(?m)^KOPTIXPDFANCHOR(?P<id>KOPTIX[A-Z0-9]+)[ \t]*$"
+)
+ATX_HEADING_RE = re.compile(
+    r"^(?P<level>#{1,6})[ \t]+(?P<title>.*?)[ \t]*$"
+)
+FENCE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
+INLINE_MARKUP_RE = re.compile(r"[`*_~]")
+EXPLICIT_ID_RE = re.compile(r"[ \t]+\{#[^}]+\}[ \t]*$")
+APPENDIX_RE = re.compile(
+    r"\b(appendix|appendices|apêndice|apêndices|apéndice|apéndices|appendice|appendici)\b",
+    re.IGNORECASE,
+)
+
+
+class ReportRenderError(RuntimeError):
+    pass
+
+
+class ReportPDFGenerator:
+    def __init__(
+        self,
+        metadata: ReportMetadata | dict[str, Any],
+        markdown: str | Path,
+        *,
+        base_url: str | Path | None = None,
+        template_dir: str | Path | None = None,
+    ) -> None:
+        self.metadata = (
+            metadata
+            if isinstance(metadata, ReportMetadata)
+            else ReportMetadata.model_validate(metadata)
+        )
+        if isinstance(markdown, Path):
+            if not markdown.is_file():
+                raise FileNotFoundError(f"Markdown não encontrado: {markdown}")
+            self.markdown = markdown.read_text(encoding="utf-8")
+            self.base_url = base_url or markdown.parent.resolve()
+        else:
+            self.markdown = markdown
+            self.base_url = base_url or Path.cwd()
+        package_templates = Path(__file__).resolve().parent / "templates"
+        self.template_dir = (
+            Path(template_dir).resolve() if template_dir else package_templates
+        )
+        self.environment = Environment(
+            loader=FileSystemLoader(self.template_dir),
+            autoescape=select_autoescape(("html", "xml")),
+        )
+
+    @staticmethod
+    def _slug(value: str) -> str:
+        ascii_value = normalize("NFKD", value).encode("ascii", "ignore").decode()
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", ascii_value).strip("-").lower()
+        return slug or "section"
+
+    def _markdown_parser(self) -> MarkdownIt:
+        parser = MarkdownIt("commonmark", {"html": True})
+        parser.enable(["table", "strikethrough"])
+        return parser
+
+    def _section_chunks(self, markdown: str) -> list[tuple[str, int, str]]:
+        content = FRONT_MATTER_RE.sub("", markdown, count=1).lstrip("\n")
+        content = ANCHOR_MARKER_RE.sub(
+            lambda match: (
+                f'<span class="section-anchor" id="{match.group("id").lower()}"></span>'
+            ),
+            content,
+        )
+        chunks: list[tuple[str, int, str]] = []
+        current: list[str] = []
+        current_level = 1
+        current_title = ""
+        fence: str | None = None
+
+        def flush() -> None:
+            if not any(line.strip() for line in current):
+                return
+            chunks.append(("\n".join(current).strip(), current_level, current_title))
+
+        for line in content.splitlines():
+            fence_match = FENCE_RE.match(line)
+            if fence_match is not None:
+                marker = fence_match.group("fence")[0]
+                fence = None if fence == marker else marker
+            heading = ATX_HEADING_RE.match(line) if fence is None else None
+            if heading is not None:
+                flush()
+                current = []
+                current_level = len(heading.group("level"))
+                current_title = EXPLICIT_ID_RE.sub("", heading.group("title")).strip()
+            current.append(line)
+        flush()
+
+        if not chunks:
+            return []
+        return chunks
+
+    def parse_sections(self) -> list[ReportSection]:
+        parser = self._markdown_parser()
+        sections: list[ReportSection] = []
+        used_ids: dict[str, int] = {}
+        for index, (markdown, level, raw_title) in enumerate(
+            self._section_chunks(self.markdown), start=1
+        ):
+            title = INLINE_MARKUP_RE.sub("", raw_title).strip() or f"Section {index}"
+            root_id = self._slug(title)
+            occurrence = used_ids.get(root_id, 0)
+            used_ids[root_id] = occurrence + 1
+            section_id = f"{root_id}-{occurrence + 1}" if occurrence else root_id
+            sections.append(
+                ReportSection(
+                    id=section_id,
+                    title=title,
+                    level=level,
+                    content_html=parser.render(markdown),
+                    is_appendix=bool(APPENDIX_RE.search(title)),
+                )
+            )
+        return sections
+
+    def _template_context(self) -> dict[str, Any]:
+        sections = self.parse_sections()
+        metadata = self.metadata.model_copy(update={"sections": sections})
+        participants = cast(dict[str, str], translate(metadata.locale, "participants"))
+        version_history = cast(
+            dict[str, str], translate(metadata.locale, "version_history")
+        )
+        terms = cast(dict[str, Any], translate(metadata.locale, "terms"))
+        return {
+            "report": metadata,
+            "logo_data_uri": metadata.logo_data_uri(),
+            "styles": (self.template_dir / "styles.css").read_text(encoding="utf-8"),
+            "labels": {
+                "toc": translate(metadata.locale, "toc_title"),
+                "participants": participants,
+                "version_history": version_history,
+                "terms": terms,
+                "document": cast(
+                    dict[str, str], translate(metadata.locale, "document_labels")
+                ),
+            },
+        }
+
+    def render_html(self) -> str:
+        try:
+            template = self.environment.get_template("report.html")
+            return template.render(**self._template_context())
+        except OSError as exc:
+            raise ReportRenderError(f"Não foi possível carregar o template: {exc}") from exc
+
+    def generate_pdf(self, output_path: str | Path) -> Path:
+        output = Path(output_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        html = self.render_html()
+        try:
+            HTML(string=html, base_url=str(self.base_url)).write_pdf(str(output))
+        except (OSError, ValueError) as exc:
+            raise ReportRenderError("Não foi possível renderizar o PDF") from exc
+        if not output.is_file() or output.stat().st_size == 0:
+            raise ReportRenderError("O PDF não foi gerado")
+        return output
+
+    def render_pdf(self, output_path: str | Path) -> Path:
+        return self.generate_pdf(output_path)

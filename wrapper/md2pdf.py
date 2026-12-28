@@ -9,38 +9,28 @@ Exemplos:
 """
 
 import argparse
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-import pypandoc
+from src.pdf_report import ReportMetadata, ReportPDFGenerator, ReportRenderError
 
 
 class MarkdownToPdfError(Exception):
     pass
 
 
-def require_command(command: str, install_hint: str) -> None:
-    if shutil.which(command) is None:
-        raise MarkdownToPdfError(f"Comando não encontrado: {command}. Instale com: {install_hint}")
-
-
 def render_markdown_to_pdf(markdown_path: Path, output_pdf: Path) -> None:
-    require_command("weasyprint", "sudo apt-get install weasyprint")
     try:
-        pypandoc.convert_file(
-            str(markdown_path),
-            "pdf",
-            outputfile=str(output_pdf),
-            extra_args=[
-                "--pdf-engine=weasyprint",
-                "--standalone",
-                "--resource-path",
-                str(markdown_path.parent),
-            ],
-        )
-    except RuntimeError as exc:
+        ReportPDFGenerator(
+            ReportMetadata(
+                title=markdown_path.stem.replace("-", " ").replace("_", " "),
+                subtitle=str(markdown_path.parent),
+                locale="en-US",
+            ),
+            markdown_path,
+            base_url=markdown_path.parent,
+        ).generate_pdf(output_pdf)
+    except (OSError, ValueError, ReportRenderError) as exc:
         raise MarkdownToPdfError(str(exc)) from exc
 
 
@@ -102,10 +92,6 @@ def main() -> int:
     except MarkdownToPdfError as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1
-    except subprocess.TimeoutExpired:
-        print("Erro: tempo limite excedido durante a conversão.", file=sys.stderr)
-        return 1
-
     return 0
 
 

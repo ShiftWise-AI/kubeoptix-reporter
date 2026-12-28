@@ -2,7 +2,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from src.pdf_report import ReportMetadata, ReportPDFGenerator, ReportRenderError
 from src.version_snapshot import (
     SnapshotComponent,
     SnapshotContractError,
@@ -24,11 +24,7 @@ from src.version_snapshot import (
     fetch_version_snapshot,
     resolve_legacy_version_id,
 )
-from wrapper.apply_pdf_template import (
-    TemplateError,
-    render_pdf,
-    strip_yaml_front_matter,
-)
+from wrapper.apply_pdf_template import strip_yaml_front_matter
 from wrapper.i18n import format_document_date, translate
 
 REPORTS_DIR = Path(os.getenv("DATA_DIR", "/app/data/reports"))
@@ -77,8 +73,6 @@ def detect_logo_suffix(content: bytes, content_type: str) -> str | None:
         return ".png"
     if content.startswith(b"\xff\xd8\xff"):
         return ".jpg"
-    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
-        return ".webp"
     if normalized_content_type == "image/svg+xml" or b"<svg" in content[:4096].lower():
         return ".svg"
     return None
@@ -544,40 +538,40 @@ async def render_snapshot_pdf(
         markdown_path, logo_path = materialize_snapshot(snapshot, workspace)
         output_path = workspace / "report.pdf"
         metadata = snapshot.metadata
-        versions = [
-            {
-                "versionNumber": metadata["version"],
-                "createdAt": metadata["created_at"],
-                "description": metadata["description"],
-            }
-        ]
-        await anyio.to_thread.run_sync(
-            render_pdf,
+        default_logo = TEMPLATE_DIR / "styles" / "pdf" / "shiftwise-logo.png"
+        selected_logo = logo_path or (default_logo if default_logo.is_file() else None)
+        report_metadata = ReportMetadata(
+            title=metadata["title"],
+            subtitle=metadata["project"],
+            logo_path=selected_logo,
+            authors=metadata["authors"],
+            customer=metadata["customers"][0],
+            customer_list=metadata["customers"],
+            version_history=metadata["version_history"],
+            locale=metadata["locale"],
+            status=metadata["status"],
+            confidentiality=metadata["confidentiality"],
+            document_date=snapshot_document_date(
+                metadata["locale"], metadata["created_at"]
+            ),
+            project=metadata["project"],
+            project_manager=metadata["project_manager"],
+            report_id=metadata["report_id"],
+            revision=metadata["revision"],
+        )
+        generator = ReportPDFGenerator(
+            report_metadata,
             markdown_path,
+            base_url=markdown_path.parent,
+        )
+        await anyio.to_thread.run_sync(
+            generator.generate_pdf,
             output_path,
-            TEMPLATE_DIR,
-            metadata["customer"],
-            metadata["description"],
-            metadata["version"],
-            metadata["status"],
-            metadata["confidentiality"],
-            logo_path,
-            metadata["author"],
-            metadata["project_manager"],
-            snapshot_document_date(metadata["locale"], metadata["created_at"]),
-            versions,
-            metadata["authors"],
-            metadata["customers"],
-            metadata["locale"],
-            metadata["title"],
-            metadata["project"],
-            metadata["report_id"],
-            metadata["revision"],
         )
     except SnapshotContractError:
         shutil.rmtree(workspace, ignore_errors=True)
         raise
-    except (TemplateError, OSError, UnicodeError, subprocess.TimeoutExpired):
+    except (ReportRenderError, ValueError, OSError, UnicodeError):
         shutil.rmtree(workspace, ignore_errors=True)
         logger.error(
             "Failed to render versioned PDF: error_type=%s",
