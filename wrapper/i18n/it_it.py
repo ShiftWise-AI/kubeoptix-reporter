@@ -29,6 +29,9 @@ MESSAGES = {
         "organization": "Organizzazione",
         "department": "Dipartimento",
         "revision": "revisione",
+        "version": "Versione",
+        "report_id": "ID rapporto",
+        "client_id": "ID cliente",
     },
     "participants": {
         "heading": "Partecipanti al Progetto",

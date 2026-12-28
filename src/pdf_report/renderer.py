@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 from unicodedata import normalize
@@ -8,7 +9,7 @@ from markdown_it import MarkdownIt
 from weasyprint import HTML
 
 from src.pdf_report.models import ReportMetadata, ReportSection
-from wrapper.i18n import translate
+from wrapper.i18n import format_document_date, translate
 
 FRONT_MATTER_RE = re.compile(
     r"\A\ufeff?---[ \t]*\r?\n.*?\r?\n(?:---|\.\.\.)[ \t]*\r?\n",
@@ -143,9 +144,25 @@ class ReportPDFGenerator:
             dict[str, str], translate(metadata.locale, "version_history")
         )
         terms = cast(dict[str, Any], translate(metadata.locale, "terms"))
+        current_version = (
+            metadata.revision
+            or (metadata.version_history[-1].version if metadata.version_history else "")
+        )
+        generation_date = metadata.document_date or format_document_date(
+            metadata.locale, datetime.now()
+        )
+        client_identifier = (
+            metadata.customer.contract_id
+            or metadata.customer.company
+            or metadata.customer.name
+            or metadata.project
+        )
         return {
             "report": metadata,
             "logo_data_uri": metadata.logo_data_uri(),
+            "generation_date": generation_date,
+            "current_version": current_version,
+            "client_identifier": client_identifier,
             "styles": (self.template_dir / "styles.css").read_text(encoding="utf-8"),
             "labels": {
                 "toc": translate(metadata.locale, "toc_title"),

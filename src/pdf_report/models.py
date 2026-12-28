@@ -42,7 +42,15 @@ class Customer(ReportModel):
     )
     contract_id: str = Field(
         default="",
-        validation_alias=AliasChoices("contract_id", "contractId"),
+        validation_alias=AliasChoices(
+            "contract_id",
+            "contractId",
+            "customer_id",
+            "customerId",
+            "client_id",
+            "clientId",
+            "id",
+        ),
     )
 
 

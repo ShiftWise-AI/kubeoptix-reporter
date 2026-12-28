@@ -17,15 +17,20 @@
   </footer>
   <section class="cover">
     {% if logo_data_uri %}
-    <img class="cover-logo" src="{{ logo_data_uri }}" alt="">
+    <div class="cover-logo-area">
+      <img class="cover-logo" src="{{ logo_data_uri }}" alt="{{ report.customer.company or report.customer.name or report.title }}">
+    </div>
     {% endif %}
     <p class="eyebrow">{{ report.customer.company or report.customer.name or report.project }}</p>
     <h1>{{ report.title }}</h1>
     <p class="subtitle">{{ report.subtitle }}</p>
     <dl class="cover-meta">
+      {% if client_identifier %}<div><dt>{{ labels.document.client_id }}</dt><dd>{{ client_identifier }}</dd></div>{% endif %}
+      {% if report.report_id %}<div><dt>{{ labels.document.report_id }}</dt><dd>{{ report.report_id }}</dd></div>{% endif %}
       {% if report.project %}<div><dt>{{ labels.document.project }}</dt><dd>{{ report.project }}</dd></div>{% endif %}
       {% if report.project_manager %}<div><dt>{{ labels.document.manager }}</dt><dd>{{ report.project_manager }}</dd></div>{% endif %}
-      {% if report.document_date %}<div><dt>{{ labels.document.date }}</dt><dd>{{ report.document_date }}</dd></div>{% endif %}
+      <div><dt>{{ labels.document.date }}</dt><dd>{{ generation_date }}</dd></div>
+      {% if current_version %}<div><dt>{{ labels.document.version }}</dt><dd>{{ current_version }}</dd></div>{% endif %}
       {% if report.status %}<div><dt>{{ labels.document.status }}</dt><dd>{{ report.status }}</dd></div>{% endif %}
     </dl>
   </section>

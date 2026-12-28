@@ -28,7 +28,6 @@ from wrapper.apply_pdf_template import strip_yaml_front_matter
 from wrapper.i18n import format_document_date, translate
 
 REPORTS_DIR = Path(os.getenv("DATA_DIR", "/app/data/reports"))
-TEMPLATE_DIR = Path(os.getenv("PDF_TEMPLATE_DIR", "/app/template"))
 CONFIGURATIONS_API_URL = os.getenv(
     "CONFIGURATIONS_API_URL", "http://configurations-api:8000"
 )
@@ -538,12 +537,10 @@ async def render_snapshot_pdf(
         markdown_path, logo_path = materialize_snapshot(snapshot, workspace)
         output_path = workspace / "report.pdf"
         metadata = snapshot.metadata
-        default_logo = TEMPLATE_DIR / "styles" / "pdf" / "shiftwise-logo.png"
-        selected_logo = logo_path or (default_logo if default_logo.is_file() else None)
         report_metadata = ReportMetadata(
             title=metadata["title"],
             subtitle=metadata["project"],
-            logo_path=selected_logo,
+            logo_path=logo_path,
             authors=metadata["authors"],
             customer=metadata["customers"][0],
             customer_list=metadata["customers"],

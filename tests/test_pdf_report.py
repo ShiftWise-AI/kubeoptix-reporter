@@ -1,7 +1,9 @@
 import base64
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from pydantic import ValidationError
 
 from src.pdf_report import ReportMetadata, ReportPDFGenerator
@@ -10,6 +12,16 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
     "+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
+SVG_BYTES = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
+    b'<rect width="20" height="10" fill="#000"/></svg>'
+)
+
+
+def _jpeg_bytes() -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (20, 10), "white").save(buffer, format="JPEG")
+    return buffer.getvalue()
 
 
 def _metadata(**kwargs: object) -> ReportMetadata:
@@ -86,6 +98,55 @@ def test_render_pdf_generates_pdf_file(tmp_path: Path) -> None:
     content = output.read_bytes()
     assert content.startswith(b"%PDF-")
     assert len(content) > 1000
+
+
+@pytest.mark.parametrize(
+    ("logo_bytes", "media_type"),
+    [
+        (PNG_BYTES, "image/png"),
+        (_jpeg_bytes(), "image/jpeg"),
+        (SVG_BYTES, "image/svg+xml"),
+    ],
+)
+def test_cover_embeds_supported_logo_formats(
+    logo_bytes: bytes, media_type: str
+) -> None:
+    html = ReportPDFGenerator(
+        _metadata(logo_bytes=logo_bytes),
+        "# Summary\n\nReport content.",
+    ).render_html()
+
+    assert f'src="data:{media_type};base64,' in html
+    assert 'class="cover-logo-area"' in html
+    assert 'class="cover-logo"' in html
+
+
+def test_cover_has_required_metadata_and_no_logo_container_when_unset() -> None:
+    html = ReportPDFGenerator(
+        _metadata(
+            document_date="December 2026",
+            report_id="REPORT-42",
+            revision="v2",
+            customer={
+                "name": "Operations",
+                "company": "Example Corp",
+                "id": "CLIENT-42",
+            },
+        ),
+        "# Summary\n\nReport content.",
+    ).render_html()
+
+    assert 'class="cover-logo-area"' not in html
+    assert "December 2026" in html
+    assert "REPORT-42" in html
+    assert "v2" in html
+    assert "CLIENT-42" in html
+    assert "@page cover" in html
+    assert "page: cover" in html
+    assert "page-break-after: always" in html
+    assert "max-height: 45mm" in html
+    assert "object-fit: contain" in html
+    assert "@bottom-center { content: none; }" in html
 
 
 @pytest.mark.parametrize("logo_path", ["missing.png", "invalid.gif"])
