@@ -139,6 +139,8 @@ def test_build_report_pdf_uses_default_logo(
     assert output.read_bytes().startswith(b"%PDF-")
     assert output.stat().st_size > 100
     assert "data:image/svg+xml;base64," in rendered_html[0]
+    assert '<div class="appendix-section">' in rendered_html[0]
+    assert rendered_html[0].count('<div class="appendix-section">') == 1
 
 
 def test_build_report_pdf_uses_custom_logo_and_omits_appendix(
@@ -221,10 +223,11 @@ def test_build_report_pdf_generates_complete_document_fallbacks(
     assert "Cluster Assessment" in html
     assert "Initial automated assessment report" in html
     assert '<h1 id="production-assessment">' not in html
-    assert '<a href="#1-cluster">' in html
+    assert '<a class="toc-label" href="#1-cluster">' in html
     assert 'href="#summary"' not in html
-    assert '<a href="#appendix">' in html
-    assert '<a href="#raw-data">' in html
+    assert '<a class="toc-label" href="#appendix-1-appendix">' in html
+    assert '<a class="toc-label" href="#appendix-1-raw-data">' in html
+    assert html.count('<div class="appendix-section">') == 1
     assert "spec:\n  minReplicas: 2" in html
 
 

@@ -129,6 +129,7 @@
         <h1 class="cover-title">{{ report_title }}</h1>
         <p class="cover-subtitle">{{ report_subtitle }}</p>
         <span class="cover-running-classification">{{ classification }}</span>
+        <span class="cover-running-footer">{{ document_id or 'KubeOptix' }}{% if current_version %} · {{ labels.version_label }} {{ current_version }}{% endif %}</span>
       </div>
 
       <footer class="cover-footer">
@@ -239,9 +240,8 @@
     <ol class="toc-list">
       {% for item in toc %}
       <li class="toc-item toc-level-{{ item.level }}">
-        <a href="#{{ item.slug }}">
-          <span class="toc-label">{{ item.title }}</span>
-        </a>
+        <a class="toc-label" href="#{{ item.slug }}">{{ item.title }}</a>
+        <a class="toc-page-num" href="#{{ item.slug }}" aria-label="Page"></a>
       </li>
       {% endfor %}
     </ol>
@@ -252,15 +252,17 @@
   </main>
 
   {% if appendices or appendix_body %}
-  <section class="appendix">
+  <section class="appendices">
     {% if appendix_body %}
-      {{ appendix_body | safe }}
+      <div class="appendix-section">
+        {{ appendix_body | safe }}
+      </div>
     {% else %}
       {% for item in appendices %}
-        <section class="appendix-component">
+        <div class="appendix-section">
           {% if item.title %}<h1>{{ item.title }}</h1>{% endif %}
           {{ (item.html or item) | safe }}
-        </section>
+        </div>
       {% endfor %}
     {% endif %}
   </section>

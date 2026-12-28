@@ -139,6 +139,8 @@ def render_markdown_pdf(
     producer: str | None = None,
 ) -> tuple[bytes, ReportMetadata]:
     source_metadata = metadata or ReportMetadata()
+    markdown, inline_appendices = _split_inline_appendices(markdown)
+    appendices = (*appendices, *inline_appendices)
     initial = parse_markdown(
         markdown,
         assets_dir,
@@ -339,6 +341,54 @@ def _main_toc(items: Sequence[TocItem]) -> list[TocItem]:
         item for item in items[appendix_index:] if item.level in {1, 2}
     )
     return result
+
+
+def _split_inline_appendices(markdown: str) -> tuple[str, tuple[str, ...]]:
+    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").splitlines(
+        keepends=True
+    )
+    report: list[str] = []
+    current_appendix: list[str] | None = None
+    appendices: list[str] = []
+    fence_character: str | None = None
+    fence_length = 0
+
+    for line in lines:
+        stripped = line.rstrip("\n")
+        fence_match = re.match(
+            r"^ {0,3}(?P<fence>`{3,}|~{3,})", stripped
+        )
+        heading_match = None if fence_character else re.match(
+            r"^ {0,3}#[ \t]+(?P<title>.*?)[ \t]*#*[ \t]*$", stripped
+        )
+
+        if (
+            heading_match
+            and _is_appendix_title(heading_match.group("title"))
+        ):
+            if current_appendix is not None:
+                appendices.append("".join(current_appendix).strip())
+            current_appendix = [line]
+            continue
+
+        target = current_appendix if current_appendix is not None else report
+        target.append(line)
+
+        if fence_match:
+            fence = fence_match.group("fence")
+            if fence_character is None:
+                fence_character = fence[0]
+                fence_length = len(fence)
+            elif (
+                fence[0] == fence_character
+                and len(fence) >= fence_length
+            ):
+                fence_character = None
+                fence_length = 0
+
+    if current_appendix is not None:
+        appendices.append("".join(current_appendix).strip())
+    return "".join(report).strip(), tuple(appendices)
 
 
 def _manifest_context(
