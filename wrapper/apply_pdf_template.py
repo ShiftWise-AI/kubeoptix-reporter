@@ -410,6 +410,10 @@ def convert_to_asciidoc(
     authors: list[dict[str, str]],
     customers: list[dict[str, str]],
     locale: str,
+    document_title: str | None,
+    project: str | None,
+    report_id: str | None,
+    revision: str | None,
 ) -> None:
     terms = convert_template_to_asciidoc(
         i18n.render_terms_markdown(locale),
@@ -468,7 +472,7 @@ def convert_to_asciidoc(
         raise TemplateError("Nao foi possivel identificar o titulo principal do Markdown")
 
     source_title = re.sub(r"`([^`]+)`", r"\1", title_match.group("title"))
-    cover_title = description
+    cover_title = document_title or description
     attribute_lines = [
             ":doctype: book",
             ":toc: macro",
@@ -487,9 +491,13 @@ def convert_to_asciidoc(
             f":document-title: {quote_attribute(source_title)}",
             f":source-document-title: {quote_attribute(source_title)}",
             f":description: {quote_attribute(description)}",
-            f":revnumber: {quote_attribute(version)}",
+            f":revnumber: {quote_attribute(revision or version)}",
             f":docstatus: {quote_attribute(status)}",
     ]
+    attribute_lines.append(f":project: {quote_attribute(project or '')}")
+    attribute_lines.append(f":report-id: {quote_attribute(report_id or '')}")
+    if revision:
+        attribute_lines.append(f":document-revision: {quote_attribute(revision)}")
     brand_logo = company_logo or template_dir / "styles" / "pdf" / "shiftwise-logo.png"
     logo_width = company_logo_width(brand_logo)
     attribute_lines.extend(
@@ -533,6 +541,10 @@ def render_pdf(
     authors: list[dict[str, str]] | None = None,
     customers: list[dict[str, str]] | None = None,
     locale: str = "pt-BR",
+    document_title: str | None = None,
+    project: str | None = None,
+    report_id: str | None = None,
+    revision: str | None = None,
 ) -> None:
     try:
         locale = i18n.validate_locale(locale)
@@ -576,6 +588,10 @@ def render_pdf(
             authors or [],
             customers or [],
             locale,
+            document_title,
+            project,
+            report_id,
+            revision,
         )
         run_command(
             asciidoctor_command

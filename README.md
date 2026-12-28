@@ -32,19 +32,19 @@ KubeOptix Reporter is a FastAPI service that stores Markdown reports and generat
 ## Key Features
 
 - Saves and serves Markdown report files through a FastAPI service.
-- Renders versioned PDFs using report metadata and locale from Configurations.
+- Renders immutable historical PDFs exclusively from Configurations version snapshots.
 - Supports `pt-BR`, `en-US`, `es-ES`, and `it-IT` PDF content.
 - Provides utilities for Markdown-to-PDF/DOCX conversion, table export, and image processing.
 - Includes an OpenShift Helm chart with probes and optional persistent storage.
 
 ## Architecture & Ecosystem Role
 
-The Dashboard sends report content and PDF requests to Reporter. Reporter retrieves version and document metadata, participants, locale, and optional logo from the Configurations API before rendering the PDF.
+The Dashboard sends PDF requests to Reporter with an immutable `versionId`. Reporter retrieves one aggregate snapshot/manifest from Configurations, verifies every component, and renders the PDF without consulting current report files or metadata.
 
 ```mermaid
 flowchart LR
     Dashboard[KubeOptix Dashboard] --> Reporter[Reporter API]
-    Reporter --> Files[Markdown report storage]
+    Reporter --> Files[Uploaded Markdown storage]
     Reporter --> Configurations[Configurations API]
     Configurations --> Metadata[(Document metadata and versions)]
     Reporter --> PDF[Localized PDF]
@@ -120,15 +120,7 @@ The service reads the following environment variables:
 | `PDF_TEMPLATE_DIR` | No | `/app/template` | Directory containing PDF template assets |
 | `CONFIGURATIONS_API_URL` | No | `http://configurations-api:8000` | Configurations API base URL |
 | `LOG_LEVEL` | No | `INFO` | Application log level |
-| `PDF_CUSTOMER` | No | `Cliente` | Default customer metadata |
-| `PDF_DESCRIPTION` | No | `OpenShift Application Assessment` | Default report description |
-| `PDF_VERSION` | No | `1.0` | Default report version |
-| `PDF_STATUS` | No | `final` | Default document status |
-| `PDF_AUTHOR` | No | `Autor` | Default author |
-| `PDF_PROJECT_MANAGER` | No | `Gerente do projeto` | Default project manager |
-| `PDF_CONFIDENTIALITY` | No | `Confidencial` | Confidentiality label passed to the renderer |
-
-These PDF metadata defaults are used when the Configurations API does not provide a corresponding value. `PDF_CONFIDENTIALITY` is always passed to the renderer.
+Historical PDF rendering does not use environment metadata defaults. Report, appendices, assets, logo, locale, and metadata must all be present and verified in the version snapshot.
 
 ## Usage & Examples
 
@@ -177,30 +169,36 @@ The response has media type `text/markdown` and returns `404` when the file does
 ### Generate a PDF report
 
 ```http
-GET /report/{filename}/pdf?versionNumber=1.0
+GET /report/pdf?versionId={uuid}
 ```
 
-This endpoint does not render the Markdown file stored by the upload endpoint. It uses the filename stem as `documentName`, then queries the configured configurations API:
+This endpoint does not render Markdown from the upload storage. It requests:
 
-1. `GET /system-settings` to resolve the report locale from the `language` field (BCP 47). Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`; any other value, an empty/missing `language`, or an unreachable `/system-settings` fails the request instead of silently falling back to another locale.
-2. `GET /versions` to find the requested `versionNumber` and its `markdownContent`.
-3. `GET /documents/{documentName}` to resolve the title, customer, and project manager.
-4. `GET /documents` to find related document records.
-5. `GET /authors/{authorId}` and `GET /costumers-list/{customerListId}` for report participants.
-6. `GET /system-settings/logo` for an optional PNG, JPEG, WebP, or SVG logo.
+```http
+GET /versions/{versionId}/snapshot
+```
 
-The Markdown content returned by `/versions` is rendered with the template under `PDF_TEMPLATE_DIR`. All fixed report text (terms of use, participants and version-history sections, table of contents/figure/table captions, and the cover date) is generated from the locale resolved above via [`wrapper/i18n`](wrapper/i18n). A missing document version returns `404`; an unsupported/missing locale returns `400`; an unreachable `/system-settings` or rendering failures return `503`.
+The incoming `Authorization` header is forwarded to the Configurations API and same-origin component URLs. The snapshot manifest is authoritative: every component must exist, use a valid SHA-256 checksum, and match its declared size. Current settings, files, metadata, and logo are never used as fallback. The snapshot locale must be one of `pt-BR`, `en-US`, `es-ES`, or `it-IT`.
 
 ```bash
 curl -f -o report.pdf \
-   "http://localhost:8000/report/report.md/pdf?versionNumber=1.0"
+   -H "Authorization: Bearer ${TOKEN}" \
+   "http://localhost:8000/report/pdf?versionId=${VERSION_ID}"
 ```
+
+The legacy route remains temporarily as an adapter:
+
+```http
+GET /report/{filename}/pdf?versionNumber=1.0
+```
+
+It resolves exactly one `versionId` before rendering. Zero matches return `404`; ambiguous aliases return `409`.
 
 The configurations API must be reachable from the reporter container. Its default base URL is `http://configurations-api:8000`.
 
 ### Report localization (i18n)
 
-The generated report is fully localized based on the `language` field returned by the configurations API's `/system-settings` endpoint, treated as a BCP 47 locale. Only four locales are supported, with no fallback for any other value:
+The generated report is fully localized from the locale copied into the immutable version snapshot. Only four BCP 47 locales are supported, with no fallback:
 
 - `pt-BR`
 - `en-US`
@@ -240,7 +238,7 @@ python wrapper/md2excel.py --md-file report.md --files-dir ./files --inventory-e
 
 ### PDF generation details
 
-The PDF renderer reads Markdown input, removes front matter if present, materializes embedded images, applies the ShiftWise AI report template, and generates an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) based on the locale resolved from `/system-settings` (see [Report localization (i18n)](#report-localization-i18n)). The experimental open source terms of use replace the old preface and appear immediately after the cover. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
+The PDF renderer combines the snapshot report and appendices, materializes only manifest-authorized assets and embedded PNG data URIs, applies the ShiftWise AI report template, and generates an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) using the snapshot locale. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
 
 ## Development & Testing
 
@@ -251,7 +249,7 @@ pip install -r requeriments.txt -r requirements-dev.txt
 pytest
 ```
 
-The suite covers the `wrapper/i18n` catalogs for all four supported locales and the `/system-settings` locale-resolution logic in `src/api.py`, including unsupported/missing/empty `language` values and an unavailable configurations API.
+The suite covers the four locale catalogs, historical snapshot validation and checksum enforcement, legacy ambiguity, localization, and PDF template preparation.
 
 ### Helm deployment
 
