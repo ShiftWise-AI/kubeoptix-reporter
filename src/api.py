@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from src.version_snapshot import (
+    SnapshotComponent,
     SnapshotContractError,
     VersionSnapshot,
     fetch_version_snapshot,

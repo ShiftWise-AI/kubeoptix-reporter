@@ -1,6 +1,7 @@
 import base64
 import hashlib
 from pathlib import Path
+from typing import get_type_hints
 
 import httpx
 import pytest
@@ -10,6 +11,10 @@ from src import version_snapshot as snapshots
 
 _RealAsyncClient = httpx.AsyncClient
 PNG = b"\x89PNG\r\n\x1a\nsnapshot-logo"
+
+
+def test_markdown_document_type_annotations_resolve() -> None:
+    assert get_type_hints(api._MarkdownDocument)["component"] is snapshots.SnapshotComponent
 
 
 class _StubAsyncClient:
