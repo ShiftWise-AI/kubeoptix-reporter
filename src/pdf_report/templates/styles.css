@@ -92,3 +92,34 @@ blockquote {
 .avoid-break, figure {
   break-inside: avoid;
 }
+
+.status-indicator {
+  display: inline-block;
+  font-family: "DejaVu Sans", sans-serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.status-red {
+  color: #c9190b;
+}
+
+.status-orange {
+  color: #ec7a08;
+}
+
+.status-yellow {
+  color: #b98200;
+}
+
+.status-blue {
+  color: #0066cc;
+}
+
+.status-green {
+  color: #3e8635;
+}
+
+.status-white {
+  color: #72767b;
+}

@@ -5,12 +5,9 @@ import re
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from markdown_it import MarkdownIt
-from mdit_py_plugins.anchors import anchors_plugin
-from mdit_py_plugins.front_matter import front_matter_plugin
 from weasyprint import HTML
-import yaml
 
+from pdf_generator.parser import parse_markdown
 from src.pdf_report.models import RenderRequest, RenderResult
 
 
@@ -34,32 +31,6 @@ def _app_version() -> str:
         return "0.1.0"
 
 
-def _parse_front_matter(markdown: str) -> dict[str, Any]:
-    if not markdown.startswith("---\n"):
-        return {}
-
-    closing = markdown.find("\n---\n", 4)
-    if closing == -1:
-        return {}
-
-    source = markdown[4:closing]
-    parsed = yaml.safe_load(source)
-    if parsed is None:
-        parsed = {}
-    if not isinstance(parsed, dict):
-        raise ValueError("YAML front matter must be a mapping")
-    return parsed
-
-
-def _markdown_parser() -> MarkdownIt:
-    return (
-        MarkdownIt("commonmark", {"html": False, "linkify": False})
-        .enable("table")
-        .use(front_matter_plugin)
-        .use(anchors_plugin, permalink=False)
-    )
-
-
 def _resolve_language(request: RenderRequest, metadata: dict[str, Any]) -> str:
     raw = request.lang or metadata.get("lang") or metadata.get("babel-lang") or "en-US"
     language = str(raw)
@@ -68,15 +39,13 @@ def _resolve_language(request: RenderRequest, metadata: dict[str, Any]) -> str:
     return language
 
 
-def _metadata(request: RenderRequest) -> tuple[ReportMetadata, dict[str, Any]]:
-    front_matter = _parse_front_matter(request.markdown)
-    return (
-        ReportMetadata(
-            lang=_resolve_language(request, front_matter),
-            report_id=request.report_id or _text(front_matter.get("report_id")),
-            revision=request.revision or _text(front_matter.get("revision")),
-        ),
-        front_matter,
+def _metadata(
+    request: RenderRequest, front_matter: dict[str, Any]
+) -> ReportMetadata:
+    return ReportMetadata(
+        lang=_resolve_language(request, front_matter),
+        report_id=request.report_id or _text(front_matter.get("report_id")),
+        revision=request.revision or _text(front_matter.get("revision")),
     )
 
 
@@ -91,17 +60,17 @@ def _filename(metadata: ReportMetadata) -> str:
 
 
 def render_pdf(request: RenderRequest) -> RenderResult:
-    metadata, front_matter = _metadata(request)
-    body = _markdown_parser().render(request.markdown)
+    parsed = parse_markdown(request.markdown)
+    metadata = _metadata(request, parsed.metadata)
     environment = Environment(
         loader=FileSystemLoader(TEMPLATE_DIR),
         autoescape=select_autoescape(("html",)),
         auto_reload=False,
     )
     document = environment.get_template("report.html").render(
-        body=body,
+        body=parsed.html,
         metadata=metadata,
-        front_matter=front_matter,
+        front_matter=parsed.metadata,
         version=_app_version(),
     )
     content = HTML(string=document, base_url=MODULE_DIR.as_uri()).write_pdf(
