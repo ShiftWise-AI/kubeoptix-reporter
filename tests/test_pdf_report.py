@@ -49,6 +49,21 @@ def test_render_pdf_requires_supported_language():
         render_pdf(RenderRequest(markdown="---\nlang: de-DE\n---\n# Bericht\n"))
 
 
+def test_render_pdf_accepts_base64_logo():
+    logo = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+        '<rect width="20" height="20" fill="blue"/></svg>'
+    ).encode()
+    result = render_pdf(
+        RenderRequest(
+            markdown="# Report\n",
+            logo_base64=base64.b64encode(logo).decode(),
+        )
+    )
+
+    assert result.content.startswith(b"%PDF-")
+
+
 def test_render_pdf_rejects_non_mapping_yaml_front_matter():
     with pytest.raises(ValueError, match="must be a mapping"):
         render_pdf(RenderRequest(markdown="---\n- invalid\n---\n# Report\n"))

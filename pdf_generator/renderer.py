@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 from datetime import date
 from importlib.metadata import PackageNotFoundError, version
 import json
@@ -25,7 +26,6 @@ from pdf_generator.parser import TocItem, parse_markdown
 MODULE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = MODULE_DIR / "templates"
 SOURCE_DEFAULT_LOGO_PATH = MODULE_DIR.parent / "assets" / "default-logo.svg"
-PACKAGED_DEFAULT_LOGO_PATH = TEMPLATE_DIR / "default-logo.svg"
 SUPPORTED_LANGUAGES = {"pt-BR", "en-US", "es-ES", "it-IT"}
 DEFAULT_SUBTITLE = "Kubernetes & OpenShift Technical Assessment Report"
 DEFAULT_PRODUCER = "kubeoptix-core-ai"
@@ -37,16 +37,26 @@ def build_report_pdf(
     *,
     manifest: str | Path | None = None,
     metadata_json: str | Path | Mapping[str, Any] | ReportMetadata | None = None,
-    logo: str | Path | None = None,
+    logo: str | Path | bytes | None = None,
+    logo_base64: str | None = None,
     no_appendix: bool = False,
 ) -> Path:
     if output is None:
         raise ValueError("--output is required")
+    if logo is not None and logo_base64 is not None:
+        raise ValueError("Specify only one of logo and logo_base64")
 
     supplied_metadata = _load_metadata(metadata_json)
     source = manifest if manifest is not None else input_dir
     bundle = load_report(source, supplied_metadata)
-    metadata = _metadata_with_logo(bundle, logo)
+    metadata = _metadata_with_logo(
+        bundle, logo if isinstance(logo, (str, Path)) else None
+    )
+    logo_override = _logo_input(
+        logo if isinstance(logo, bytes) else None,
+        logo_base64,
+        None,
+    )
     manifest_metadata, producer = _manifest_context(bundle.manifest_path)
     content, _ = render_markdown_pdf(
         "\n\n".join(component.text() for component in bundle.reports),
@@ -62,6 +72,7 @@ def build_report_pdf(
         asset_map=bundle.asset_map,
         manifest_metadata=manifest_metadata,
         producer=producer,
+        logo=logo_override,
     )
     destination = Path(output).expanduser().resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +96,9 @@ def _load_metadata(
     return value
 
 
-def _metadata_with_logo(bundle: ReportBundle, logo: str | Path | None) -> ReportMetadata:
+def _metadata_with_logo(
+    bundle: ReportBundle, logo: str | Path | None
+) -> ReportMetadata:
     if logo is None:
         return bundle.metadata
 
@@ -102,9 +115,8 @@ def _resolve_logo(path: Path) -> Path:
     if resolved.is_file() and not resolved.is_symlink():
         return resolved
     if path == DEFAULT_LOGO_PATH:
-        for fallback in (SOURCE_DEFAULT_LOGO_PATH, PACKAGED_DEFAULT_LOGO_PATH):
-            if fallback.is_file():
-                return fallback.resolve()
+        if SOURCE_DEFAULT_LOGO_PATH.is_file():
+            return SOURCE_DEFAULT_LOGO_PATH.resolve()
     raise ValueError(f"Logo file not found: {resolved}")
 
 
@@ -137,7 +149,12 @@ def render_markdown_pdf(
     asset_map: Mapping[str, str | Path] | None = None,
     manifest_metadata: Mapping[str, Any] | None = None,
     producer: str | None = None,
+    logo: str | Path | bytes | None = None,
+    logo_bytes: bytes | None = None,
+    logo_path: str | Path | None = None,
+    logo_base64: str | None = None,
 ) -> tuple[bytes, ReportMetadata]:
+    logo_override = _logo_input(logo, logo_base64, logo_bytes, logo_path)
     source_metadata = metadata or ReportMetadata()
     markdown, inline_appendices = _split_inline_appendices(markdown)
     appendices = (*appendices, *inline_appendices)
@@ -192,7 +209,10 @@ def render_markdown_pdf(
         autoescape=select_autoescape(("html", "j2")),
         auto_reload=False,
     )
-    generation_date = _generation_date(initial.metadata, manifest_metadata)
+    generation_date = _generation_date(
+        {**initial.metadata, "generated_at": completed.generated_at},
+        manifest_metadata,
+    )
     document = environment.get_template("report.html.j2").render(
         body=parsed_report.html,
         appendices=rendered_appendices,
@@ -200,11 +220,15 @@ def render_markdown_pdf(
         metadata=completed,
         front_matter=initial.metadata,
         language=language,
-        logo_url=_logo_data_uri(completed.logo_path),
+        logo_url=_logo_data_uri(
+            logo_override if logo_override is not None else completed.logo_path
+        ),
         generated_date=generation_date.isoformat(),
         author=completed.authors[0].name,
-        system=producer or DEFAULT_PRODUCER,
+        system=completed.engine or completed.producer or producer or DEFAULT_PRODUCER,
         version=_app_version(),
+        engine_version=completed.engine_version,
+        snapshot_hash=completed.snapshot_hash,
     )
     content = HTML(
         string=document,
@@ -222,12 +246,20 @@ def _complete_metadata(
     producer: str | None,
 ) -> ReportMetadata:
     manifest = manifest_metadata or {}
-    report_producer = producer or str(
-        manifest.get("producer") or DEFAULT_PRODUCER
+    document_fields = _extract_document_fields(markdown)
+    report_producer = (
+        metadata.engine
+        or metadata.producer
+        or producer
+        or _text(front_matter.get("engine"))
+        or _text(front_matter.get("producer"))
+        or document_fields.get("engine")
+        or str(manifest.get("producer") or DEFAULT_PRODUCER)
     )
     title = (
         metadata.title
         or _text(front_matter.get("title"))
+        or document_fields.get("title")
         or _text(manifest.get("title"))
         or first_h1
         or "KubeOptix Report"
@@ -236,13 +268,28 @@ def _complete_metadata(
         metadata.report_id
         or _text(front_matter.get("report_id"))
         or _text(front_matter.get("reportId"))
+        or document_fields.get("report_id")
         or _text(manifest.get("report_id"))
         or _text(manifest.get("reportId"))
     )
     revision = (
         metadata.revision
         or _text(front_matter.get("revision"))
+        or document_fields.get("revision")
         or _text(manifest.get("revision"))
+    )
+    namespace = (
+        metadata.namespace
+        or _text(front_matter.get("namespace"))
+        or document_fields.get("namespace")
+        or _extract_namespace(markdown)
+    )
+    generated_at = (
+        metadata.generated_at
+        or _text(front_matter.get("generated_at"))
+        or _text(front_matter.get("generatedAt"))
+        or document_fields.get("generated_at")
+        or _text(manifest.get("generated_at"))
     )
     language = _first_text(
         metadata.lang,
@@ -266,7 +313,6 @@ def _complete_metadata(
         ),
     )
     if not customers:
-        namespace = _extract_namespace(markdown)
         customers = [
             Customer(
                 company=namespace,
@@ -286,8 +332,10 @@ def _complete_metadata(
     if not history:
         history = [
             VersionHistory(
-                version="0.1.0",
-                date=_generation_date(front_matter, manifest),
+                version=revision or "0.1.0",
+                date=_generation_date(
+                    {**front_matter, "generated_at": generated_at}, manifest
+                ),
                 author=report_producer,
                 changes="Initial automated assessment report",
             )
@@ -305,6 +353,29 @@ def _complete_metadata(
             "lang": language,
             "report_id": report_id,
             "revision": revision,
+            "namespace": namespace,
+            "generated_at": generated_at,
+            "engine": (
+                metadata.engine
+                or _text(front_matter.get("engine"))
+                or document_fields.get("engine")
+                or report_producer
+            ),
+            "producer": metadata.producer or report_producer,
+            "engine_version": (
+                metadata.engine_version
+                or _text(front_matter.get("engine_version"))
+                or _text(front_matter.get("engineVersion"))
+                or document_fields.get("engine_version")
+                or _text(manifest.get("engine_version"))
+            ),
+            "snapshot_hash": (
+                metadata.snapshot_hash
+                or _text(front_matter.get("snapshot_hash"))
+                or _text(front_matter.get("snapshotHash"))
+                or document_fields.get("snapshot_hash")
+                or _text(manifest.get("snapshot_hash"))
+            ),
             "authors": authors,
             "customers": customers,
             "version_history": history,
@@ -323,20 +394,12 @@ def _main_toc(items: Sequence[TocItem]) -> list[TocItem]:
         len(items),
     )
     main = items[:appendix_index]
-    has_numbered_start = any(
-        item.level in {2, 3}
-        and re.match(r"^\s*1(?:[.)]\s*|\s+|$)", item.title)
+    result = [
+        item
         for item in main
-    )
-    started = not has_numbered_start
-    result: list[TocItem] = []
-    for item in main:
-        if item.level not in {2, 3}:
-            continue
-        if re.match(r"^\s*1(?:[.)]\s*|\s+|$)", item.title):
-            started = True
-        if started:
-            result.append(item)
+        if item.level in {2, 3}
+        and re.match(r"^\s*\d+(?:\.\d+)*[.)]?\s+", item.title)
+    ]
     result.extend(
         item for item in items[appendix_index:] if item.level in {1, 2}
     )
@@ -407,13 +470,73 @@ def _manifest_context(
     return metadata, _text(value.get("producer"))
 
 
-def _logo_data_uri(path: Path) -> str:
-    logo = _resolve_logo(path)
-    media_type = (
-        "image/svg+xml" if logo.suffix.lower() == ".svg" else "image/png"
-    )
-    encoded = base64.b64encode(logo.read_bytes()).decode("ascii")
+def _logo_data_uri(value: Path | bytes) -> str:
+    if isinstance(value, bytes):
+        media_type = _logo_media_type(value)
+        content = value
+    else:
+        logo = _resolve_logo(value)
+        media_type = (
+            "image/svg+xml" if logo.suffix.lower() == ".svg" else "image/png"
+        )
+        content = logo.read_bytes()
+    encoded = base64.b64encode(content).decode("ascii")
     return f"data:{media_type};base64,{encoded}"
+
+
+def _logo_input(
+    logo: str | Path | bytes | None,
+    encoded: str | None = None,
+    content: bytes | None = None,
+    logo_path: str | Path | None = None,
+) -> Path | bytes | None:
+    supplied = sum(
+        value is not None for value in (logo, encoded, content, logo_path)
+    )
+    if supplied > 1:
+        raise ValueError(
+            "Specify only one of logo, logo_path, logo_bytes and logo_base64"
+        )
+    if isinstance(logo, (str, Path)) or logo_path is not None:
+        value = logo_path if logo_path is not None else logo
+        assert isinstance(value, (str, Path))
+        path = Path(value).expanduser().resolve()
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Logo file not found: {path}")
+        if path.suffix.lower() not in {".png", ".svg"}:
+            raise ValueError("Logo must be a PNG or SVG file")
+        return path
+    content = logo if isinstance(logo, bytes) else content
+    if content is not None:
+        _logo_media_type(content)
+        return content
+    if encoded is None:
+        return None
+    value = encoded.strip()
+    if value.startswith("data:"):
+        try:
+            header, payload = value.split(",", 1)
+        except ValueError as exc:
+            raise ValueError("Invalid logo data URI") from exc
+        declared_type = header[5:].split(";", 1)[0]
+        if declared_type not in {"image/png", "image/svg+xml"}:
+            raise ValueError("Logo must be a PNG or SVG file")
+        value = payload
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("Invalid base64 logo") from exc
+    _logo_media_type(decoded)
+    return decoded
+
+
+def _logo_media_type(content: bytes) -> str:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    stripped = content.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<svg") or re.match(br"<\?xml[^>]*\?>\s*<svg", stripped):
+        return "image/svg+xml"
+    raise ValueError("Logo bytes must contain a PNG or SVG")
 
 
 def _generation_date(
@@ -437,6 +560,44 @@ def _generation_date(
         except ValueError:
             pass
     return date.today()
+
+
+def _extract_document_fields(markdown: str) -> dict[str, str]:
+    aliases = {
+        "report_id": "report_id",
+        "document_id": "report_id",
+        "reportid": "report_id",
+        "revision": "revision",
+        "namespace": "namespace",
+        "generated_at": "generated_at",
+        "generated": "generated_at",
+        "generation_date": "generated_at",
+        "engine": "engine",
+        "producer": "engine",
+        "engine_version": "engine_version",
+        "snapshot_hash": "snapshot_hash",
+        "title": "title",
+    }
+    fields: dict[str, str] = {}
+    for line in markdown.replace("\r\n", "\n").splitlines():
+        match = re.match(r"^\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$", line)
+        if not match:
+            continue
+        key = _plain_table_text(match.group(1)).casefold()
+        key = re.sub(r"[^a-z0-9]+", "_", key).strip("_")
+        canonical = aliases.get(key)
+        if canonical and canonical not in fields:
+            value = _plain_table_text(match.group(2))
+            if value and not re.fullmatch(r"[-: ]+", value):
+                fields[canonical] = value
+    return fields
+
+
+def _plain_table_text(value: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", value)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = text.replace("`", "").replace("*", "").replace("_", " ")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _extract_namespace(markdown: str) -> str:

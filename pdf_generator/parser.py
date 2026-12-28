@@ -32,6 +32,10 @@ _HEADING_PATTERN = re.compile(r"^ {0,3}(?P<marks>#{1,3})[ \t]+")
 _TABLE_CELL_PATTERN = re.compile(
     r"<td\b[^>]*>.*?</td>", re.IGNORECASE | re.DOTALL
 )
+_TABLE_PATTERN = re.compile(
+    r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL
+)
+_TABLE_ROW_CELL_PATTERN = re.compile(r"<t[hd]\b[^>]*>", re.IGNORECASE)
 _CODE_PATTERN = re.compile(
     r"<code\b[^>]*>.*?</code>", re.IGNORECASE | re.DOTALL
 )
@@ -92,6 +96,7 @@ def parse_markdown(
     toc = _toc(tokens)
     _replace_status_emoji_tokens(tokens)
     html = parser.renderer.render(tokens, parser.options, {})
+    html = _mark_seven_column_tables(html)
     html = _break_long_table_code(html)
     return ParsedMarkdown(metadata=metadata, html=html, toc=toc)
 
@@ -445,6 +450,8 @@ def _break_long_table_code(html: str) -> str:
             code = code_match.group(0)
             opening_end = code.index(">") + 1
             closing_start = code.rfind("</")
+            if len(re.sub(r"<[^>]+>", "", code[opening_end:closing_start])) <= 16:
+                return code
             return (
                 code[:opening_end]
                 + _CODE_BREAK_PATTERN.sub(r"\1<wbr>", code[opening_end:closing_start])
@@ -464,3 +471,21 @@ def _break_long_table_code(html: str) -> str:
         )
 
     return _TABLE_CELL_PATTERN.sub(break_cell, html)
+
+
+def _mark_seven_column_tables(html: str) -> str:
+    def mark_table(match: re.Match[str]) -> str:
+        table = match.group(0)
+        first_row_end = table.find("</tr>")
+        first_row = table if first_row_end == -1 else table[:first_row_end]
+        if len(_TABLE_ROW_CELL_PATTERN.findall(first_row)) != 7:
+            return table
+        return re.sub(
+            r"<table\b",
+            '<table class="seven-column-table"',
+            table,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    return _TABLE_PATTERN.sub(mark_table, html)

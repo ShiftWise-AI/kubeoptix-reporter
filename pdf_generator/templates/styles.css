@@ -29,7 +29,8 @@
   }
 
   @bottom-right {
-    content: "Page " counter(page) " of " counter(pages);
+    content: string(doc-page-label) " " counter(page) " "
+      string(doc-page-separator) " " counter(pages);
     color: #69737d;
     font-size: 7.5pt;
   }
@@ -58,10 +59,10 @@
 
 @page appendix_landscape {
   size: A4 landscape;
-  margin: 14mm 12mm 15mm 12mm;
+  margin: 12mm 10mm 14mm 10mm;
 
   @top-left {
-    content: string(doc-title) " — Appendix";
+    content: string(doc-title);
     font-size: 7.5pt;
     color: #64748b;
   }
@@ -74,13 +75,14 @@
   }
 
   @bottom-left {
-    content: "KubeOptix Technical Assessment";
+    content: string(doc-footer);
     font-size: 7.5pt;
     color: #64748b;
   }
 
   @bottom-right {
-    content: "Page " counter(page) " of " counter(pages);
+    content: string(doc-page-label) " " counter(page) " "
+      string(doc-page-separator) " " counter(pages);
     font-size: 7.5pt;
     color: #475569;
   }
@@ -296,6 +298,12 @@ h3 {
   bookmark-level: 3;
 }
 
+.cover-page h1,
+.governance-page h1,
+.toc-page h1 {
+  bookmark-level: none;
+}
+
 .cover-content {
   display: flex;
   width: 100%;
@@ -318,7 +326,6 @@ h3 {
   max-height: 24mm;
   margin: 0;
   object-position: left top;
-  filter: brightness(0) invert(1);
 }
 
 .cover-identification {
@@ -391,11 +398,24 @@ h3 {
   string-set: doc-footer content();
 }
 
-.cover-running-footer {
+.cover-running-footer,
+.cover-running-page-label,
+.cover-running-page-separator {
   display: block;
   height: 0;
   overflow: hidden;
+}
+
+.cover-running-footer {
   string-set: doc-footer content();
+}
+
+.cover-running-page-label {
+  string-set: doc-page-label content();
+}
+
+.cover-running-page-separator {
+  string-set: doc-page-separator content();
 }
 
 .cover-footer {
@@ -478,6 +498,11 @@ h3 {
 
 .history-table th:nth-child(3) {
   width: 20%;
+}
+
+.document-identification-table th {
+  width: 26%;
+  white-space: nowrap;
 }
 
 .empty-cell {
@@ -617,40 +642,40 @@ h3 {
   word-break: break-word;
 }
 
-.appendix-section th:nth-child(1),
-.appendix-section td:nth-child(1) {
+.appendix-section .seven-column-table th:nth-child(1),
+.appendix-section .seven-column-table td:nth-child(1) {
   width: 6%;
   white-space: nowrap;
   word-break: keep-all;
 }
 
-.appendix-section th:nth-child(2),
-.appendix-section td:nth-child(2) {
+.appendix-section .seven-column-table th:nth-child(2),
+.appendix-section .seven-column-table td:nth-child(2) {
   width: 16%;
 }
 
-.appendix-section th:nth-child(3),
-.appendix-section td:nth-child(3) {
+.appendix-section .seven-column-table th:nth-child(3),
+.appendix-section .seven-column-table td:nth-child(3) {
   width: 17%;
 }
 
-.appendix-section th:nth-child(4),
-.appendix-section td:nth-child(4) {
+.appendix-section .seven-column-table th:nth-child(4),
+.appendix-section .seven-column-table td:nth-child(4) {
   width: 24%;
 }
 
-.appendix-section th:nth-child(5),
-.appendix-section td:nth-child(5) {
+.appendix-section .seven-column-table th:nth-child(5),
+.appendix-section .seven-column-table td:nth-child(5) {
   width: 21%;
 }
 
-.appendix-section th:nth-child(6),
-.appendix-section td:nth-child(6) {
+.appendix-section .seven-column-table th:nth-child(6),
+.appendix-section .seven-column-table td:nth-child(6) {
   width: 11%;
 }
 
-.appendix-section th:nth-child(7),
-.appendix-section td:nth-child(7) {
+.appendix-section .seven-column-table th:nth-child(7),
+.appendix-section .seven-column-table td:nth-child(7) {
   width: 5%;
 }
 

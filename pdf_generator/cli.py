@@ -29,10 +29,15 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="JSON file with report metadata",
     )
-    parser.add_argument(
+    logo_source = parser.add_mutually_exclusive_group()
+    logo_source.add_argument(
         "--logo",
         type=Path,
         help="PNG or SVG logo to use on the cover",
+    )
+    logo_source.add_argument(
+        "--logo-base64",
+        help="base64-encoded or data URI PNG or SVG logo",
     )
     parser.add_argument(
         "--no-appendix",
@@ -52,6 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             manifest=args.manifest,
             metadata_json=args.metadata_json,
             logo=args.logo,
+            logo_base64=args.logo_base64,
             no_appendix=args.no_appendix,
         )
     except (OSError, ValueError) as exc:

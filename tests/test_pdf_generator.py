@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 
 import pytest
 
@@ -182,6 +183,93 @@ def test_parser_preserves_fenced_code_whitespace_without_word_breaks() -> None:
     pre = parsed.html.split("<pre>", 1)[1].split("</pre>", 1)[0]
     assert "<wbr>" not in pre
     assert "/<wbr>api" in parsed.html
+
+
+@pytest.mark.parametrize(
+    ("language", "governance", "toc", "confidential", "page_label"),
+    [
+        ("en-US", "Document Control", "Table of Contents", "Confidential", "Page"),
+        ("pt-BR", "Controle do Documento", "Sumário", "Confidencial", "Página"),
+    ],
+)
+def test_complete_template_localizes_required_sections_and_metadata(
+    language: str,
+    governance: str,
+    toc: str,
+    confidential: str,
+    page_label: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    rendered_html: list[str] = []
+    original_html = renderer.HTML
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            rendered_html.append(str(kwargs["string"]))
+            self.delegate = original_html(*args, **kwargs)
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            return self.delegate.write_pdf(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+    markdown = (
+        f"---\nlang: {language}\ntitle: Assessment\n---\n"
+        "# Assessment\n\n"
+        "| Report ID | REP-123 |\n"
+        "| --- | --- |\n"
+        "| Namespace | demo |\n"
+        "| Engine Version | 9.2 |\n\n"
+        "## 1. Findings\n\n"
+        "### 1.1 Network\n\n"
+        "# Appendix A\n\n"
+        "| ID | Type | Name | Description | Recommendation | Risk | Ref |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| S-1000 | `a` | b | c | d | high | 1 |\n"
+    )
+
+    _, metadata = renderer.render_markdown_pdf(markdown)
+
+    html = rendered_html[0]
+    assert '<section class="cover-page"' in html
+    assert governance in html
+    assert f">{toc}</h1>" in html
+    assert confidential in html
+    assert page_label in html
+    assert "REP-123" in html
+    assert "demo" in html
+    assert "9.2" in html
+    assert metadata.report_id == "REP-123"
+    assert metadata.namespace == "demo"
+    assert metadata.customers[0].company == "demo"
+    assert '<main class="report-body">' in html
+    assert not re.search(r'<main class="report-body">\s*<h1', html)
+    assert '<div class="appendix-section">' in html
+    assert '<table class="seven-column-table">' in html
+
+
+def test_pdf_styles_keep_yaml_and_appendix_layout_requirements() -> None:
+    styles = (
+        Path(__file__).resolve().parents[1]
+        / "pdf_generator"
+        / "templates"
+        / "styles.css"
+    ).read_text(encoding="utf-8")
+
+    assert "margin: 12mm 10mm 14mm 10mm;" in styles
+    assert "page: appendix_landscape;" in styles
+    assert "table-layout: fixed;" in styles
+    assert "font-size: 6.8pt;" in styles
+    assert "white-space: pre-wrap;" in styles
+    assert "width: 6%;" in styles
+    assert "width: 16%;" in styles
+    assert "width: 17%;" in styles
+    assert "width: 24%;" in styles
+    assert "width: 21%;" in styles
+    assert "width: 11%;" in styles
+    assert "width: 5%;" in styles
+    assert "target-counter(attr(href), page)" in styles
 
 
 def _manifest_entry(

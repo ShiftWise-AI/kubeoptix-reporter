@@ -20,13 +20,18 @@ def render_pdf(
     *,
     base_url: str | Path | None = None,
 ) -> RenderResult:
+    metadata = ReportMetadata(
+        lang=request.lang,
+        report_id=request.report_id,
+        revision=request.revision,
+    )
+    if request.logo_path is not None:
+        metadata = metadata.model_copy(update={"logo_path": request.logo_path})
     content, metadata = render_markdown_pdf(
         request.markdown,
-        metadata=ReportMetadata(
-            lang=request.lang,
-            report_id=request.report_id,
-            revision=request.revision,
-        ),
+        metadata=metadata,
         base_url=base_url,
+        logo=request.logo_bytes,
+        logo_base64=request.logo_base64,
     )
     return RenderResult(content=content, filename=_filename(metadata))

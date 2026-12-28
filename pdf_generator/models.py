@@ -39,6 +39,21 @@ class ReportMetadata(BaseModel):
         default=None, validation_alias=AliasChoices("report_id", "reportId")
     )
     revision: str | None = None
+    namespace: str | None = None
+    generated_at: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "generated_at", "generatedAt", "generation_date", "generationDate"
+        ),
+    )
+    engine: str | None = None
+    producer: str | None = None
+    engine_version: str | None = Field(
+        default=None, validation_alias=AliasChoices("engine_version", "engineVersion")
+    )
+    snapshot_hash: str | None = Field(
+        default=None, validation_alias=AliasChoices("snapshot_hash", "snapshotHash")
+    )
     document_id: str | None = Field(
         default=None, validation_alias=AliasChoices("document_id", "documentId")
     )
