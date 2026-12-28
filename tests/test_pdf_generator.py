@@ -163,6 +163,27 @@ def test_parser_optimizes_reference_image_and_sanitizes_html(
     assert parsed.toc[0].title == "🔴 Findings"
 
 
+def test_parser_preserves_fenced_code_whitespace_without_word_breaks() -> None:
+    parsed = parse_markdown(
+        "## 6. Scaling\n\n"
+        "```yaml\n"
+        "spec:\n"
+        "  minReplicas: 2\n"
+        "  metrics:\n"
+        "    - type: Resource\n"
+        "```\n"
+        "| Resource | Path |\n"
+        "| --- | --- |\n"
+        "| Pod | `/api/v1/namespaces/demo` |\n"
+    )
+
+    assert "spec:\n  minReplicas: 2\n  metrics:\n    - type: Resource" in parsed.html
+    assert "<pre><code" in parsed.html
+    pre = parsed.html.split("<pre>", 1)[1].split("</pre>", 1)[0]
+    assert "<wbr>" not in pre
+    assert "/<wbr>api" in parsed.html
+
+
 def _manifest_entry(
     component_type: str, path: Path, root: Path, ordinal: int
 ) -> dict[str, object]:

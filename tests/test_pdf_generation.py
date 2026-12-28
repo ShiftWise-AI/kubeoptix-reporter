@@ -138,7 +138,7 @@ def test_build_report_pdf_uses_default_logo(
     assert result == output.resolve()
     assert output.read_bytes().startswith(b"%PDF-")
     assert output.stat().st_size > 100
-    assert renderer.SOURCE_DEFAULT_LOGO_PATH.as_uri() in rendered_html[0]
+    assert "data:image/svg+xml;base64," in rendered_html[0]
 
 
 def test_build_report_pdf_uses_custom_logo_and_omits_appendix(
@@ -176,8 +176,56 @@ def test_build_report_pdf_uses_custom_logo_and_omits_appendix(
     )
 
     assert output.read_bytes().startswith(b"%PDF-")
-    assert logo.as_uri() in rendered_html[0]
+    encoded_logo = base64.b64encode(logo.read_bytes()).decode("ascii")
+    assert f"data:image/svg+xml;base64,{encoded_logo}" in rendered_html[0]
     assert "very-long-segment" not in rendered_html[0]
+
+
+def test_build_report_pdf_generates_complete_document_fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "report.md").write_text(
+        "# Production Assessment\n\n"
+        "## Summary\n\n"
+        "Preliminary details\n\n"
+        "## 1. Cluster\n\n"
+        "Namespace: demo-prod\n\n"
+        "### 1.1 Capacity\n\n"
+        "## 6. HPA\n\n"
+        "```yaml\nspec:\n  minReplicas: 2\n```\n\n"
+        "# Appendix\n\n"
+        "## Raw Data\n",
+        encoding="utf-8",
+    )
+    rendered_html: list[str] = []
+    original_html = renderer.HTML
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            rendered_html.append(str(kwargs["string"]))
+            self.delegate = original_html(*args, **kwargs)
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            return self.delegate.write_pdf(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+
+    build_report_pdf(input_dir=reports, output=tmp_path / "fallback.pdf")
+
+    html = rendered_html[0]
+    assert "Kubernetes &amp; OpenShift Technical Assessment Report" in html
+    assert "kubeoptix-core-ai" in html
+    assert "demo-prod" in html
+    assert "Cluster Assessment" in html
+    assert "Initial automated assessment report" in html
+    assert '<h1 id="production-assessment">' not in html
+    assert '<a href="#1-cluster">' in html
+    assert 'href="#summary"' not in html
+    assert '<a href="#appendix">' in html
+    assert '<a href="#raw-data">' in html
+    assert "spec:\n  minReplicas: 2" in html
 
 
 def test_cli_builds_pdf_from_specific_manifest(

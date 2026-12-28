@@ -69,8 +69,12 @@ def parse_markdown(
     *,
     manifest_path: str | Path | None = None,
     asset_map: Mapping[str, str | Path] | None = None,
+    remove_first_h1: str | None = None,
+    heading_id_prefix: str | None = None,
 ) -> ParsedMarkdown:
     metadata, content = extract_front_matter(markdown)
+    if remove_first_h1 is not None:
+        content = _remove_first_matching_h1(content, remove_first_h1)
     content = _remove_report_navigation(content)
     assets = _collect_asset_paths(assets_dir, manifest_path, asset_map)
     content, image_replacements = _optimize_reference_images(content, assets)
@@ -83,6 +87,8 @@ def parse_markdown(
     )
     tokens = parser.parse(content)
     _replace_optimized_image_sources(tokens, image_replacements)
+    if heading_id_prefix:
+        _prefix_heading_ids(tokens, heading_id_prefix)
     toc = _toc(tokens)
     _replace_status_emoji_tokens(tokens)
     html = parser.renderer.render(tokens, parser.options, {})
@@ -127,6 +133,41 @@ def extract_front_matter(markdown: str) -> tuple[dict[str, Any], str]:
     if normalized[closing : closing + 5] == "\n---\n":
         content_start = closing + 5
     return metadata, normalized[content_start:]
+
+
+def _remove_first_matching_h1(markdown: str, expected_title: str) -> str:
+    lines = markdown.splitlines(keepends=True)
+    fence_character: str | None = None
+    fence_length = 0
+    expected = _normalize_heading_title(expected_title)
+
+    for index, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        fence_match = _FENCE_PATTERN.match(stripped)
+        if fence_match:
+            fence = fence_match.group("fence")
+            if fence_character is None:
+                fence_character = fence[0]
+                fence_length = len(fence)
+            elif fence[0] == fence_character and len(fence) >= fence_length:
+                fence_character = None
+                fence_length = 0
+            continue
+        if fence_character is not None:
+            continue
+        match = re.match(r"^ {0,3}#[ \t]+(?P<title>.*?)[ \t]*#*[ \t]*$", stripped)
+        if match and _normalize_heading_title(match.group("title")) == expected:
+            del lines[index]
+            if index < len(lines) and not lines[index].strip():
+                del lines[index]
+            break
+    return "".join(lines)
+
+
+def _normalize_heading_title(value: str) -> str:
+    plain = re.sub(r"[`*_~]", "", value)
+    plain = re.sub(r"<[^>]+>", "", plain)
+    return re.sub(r"\s+", " ", plain).strip().casefold()
 
 
 def _remove_report_navigation(markdown: str) -> str:
@@ -308,6 +349,15 @@ def _replace_optimized_image_sources(
                         child.attrSet("src", replacements[source])
 
 
+def _prefix_heading_ids(tokens: list[Any], prefix: str) -> None:
+    for token in tokens:
+        if token.type != "heading_open":
+            continue
+        slug = str(token.attrGet("id") or "")
+        if slug:
+            token.attrSet("id", f"{prefix}{slug}")
+
+
 def _toc(tokens: list[Any]) -> list[TocItem]:
     items: list[TocItem] = []
     for index, token in enumerate(tokens[:-1]):
@@ -401,6 +451,16 @@ def _break_long_table_code(html: str) -> str:
                 + code[closing_start:]
             )
 
-        return _CODE_PATTERN.sub(break_code, cell)
+        chunks = re.split(
+            r"(<pre\b[^>]*>.*?</pre>)",
+            cell,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        return "".join(
+            chunk
+            if chunk.lower().lstrip().startswith("<pre")
+            else _CODE_PATTERN.sub(break_code, chunk)
+            for chunk in chunks
+        )
 
     return _TABLE_CELL_PATTERN.sub(break_cell, html)
