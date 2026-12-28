@@ -35,6 +35,62 @@
     </dl>
   </section>
 
+  <section class="governance-page version-history-page">
+    <h1>{{ labels.version_history.heading }}</h1>
+    <table>
+      <thead>
+        <tr><th>{{ labels.version_history.col_version }}</th><th>{{ labels.version_history.col_date }}</th><th>{{ labels.version_history.col_author }}</th><th>{{ labels.version_history.col_description }}</th></tr>
+      </thead>
+      <tbody>
+        {% for version in report.version_history %}
+        <tr><td><code>{{ version.version or labels.governance.not_applicable }}</code></td><td>{{ version.date or labels.governance.not_applicable }}</td><td>{{ version.author or labels.governance.not_applicable }}</td><td>{{ version.description or labels.governance.not_applicable }}</td></tr>
+        {% else %}
+        <tr><td><code>{{ current_version or labels.governance.not_applicable }}</code></td><td>{{ generation_date }}</td><td>{{ labels.governance.not_applicable }}</td><td>{{ labels.governance.initial_version }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="governance-page authors-page">
+    <h1>{{ labels.governance.authors_heading }}</h1>
+    {% if report.authors %}
+    <table>
+      <thead>
+        <tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.document.organization }}</th><th>{{ labels.participants.col_email }}</th></tr>
+      </thead>
+      <tbody>
+        {% for author in report.authors %}
+        <tr><td>{{ author.name or labels.governance.not_applicable }}</td><td>{{ author.role or labels.governance.not_applicable }}</td><td>{{ author.organization or labels.governance.not_applicable }}</td><td>{{ author.email or labels.governance.not_applicable }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty-state">{{ labels.governance.not_applicable }}</p>
+    {% endif %}
+  </section>
+
+  <section class="governance-page customer-page">
+    <h1>{{ labels.governance.customer_heading }}</h1>
+    <dl class="customer-highlight">
+      <div><dt>{{ labels.governance.company }}</dt><dd>{{ report.customer.company or report.customer.name or labels.governance.not_applicable }}</dd></div>
+      <div><dt>{{ labels.governance.responsible }}</dt><dd>{{ report.customer.name or labels.governance.not_applicable }}</dd></div>
+      <div><dt>{{ labels.governance.project_contract_id }}</dt><dd>{{ project_identifier or labels.governance.not_applicable }}</dd></div>
+    </dl>
+    <h2>{{ labels.governance.customer_list_heading }}</h2>
+    <table>
+      <thead>
+        <tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.document.organization }}</th><th>{{ labels.participants.col_email }}</th></tr>
+      </thead>
+      <tbody>
+        {% for stakeholder in report.customer_list %}
+        <tr><td>{{ stakeholder.name or labels.governance.not_applicable }}</td><td>{{ stakeholder.role or labels.governance.not_applicable }}</td><td>{{ stakeholder.organization or stakeholder.department or labels.governance.not_applicable }}</td><td>{{ stakeholder.email or labels.governance.not_applicable }}</td></tr>
+        {% else %}
+        <tr><td class="empty-state" colspan="4">{{ labels.governance.not_applicable }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
   {% if report.sections %}
   <nav class="toc">
     <h1>{{ labels.toc }}</h1>
@@ -44,50 +100,6 @@
       {% endfor %}
     </ol>
   </nav>
-  {% endif %}
-
-  {% if report.authors or report.customer_list %}
-  <section class="metadata-section">
-    <h1>{{ labels.participants.heading }}</h1>
-    {% if report.authors %}
-    <h2>{{ labels.participants.provider_heading }}</h2>
-    <table>
-      <thead><tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.participants.col_email }}</th><th>{{ labels.document.organization }}</th></tr></thead>
-      <tbody>
-        {% for author in report.authors %}
-        <tr><td>{{ author.name }}</td><td>{{ author.role }}</td><td>{{ author.email }}</td><td>{{ author.organization }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% endif %}
-    {% if report.customer_list %}
-    <h2>{{ report.customer.company or report.customer.name }}</h2>
-    <table>
-      <thead><tr><th>{{ labels.participants.col_name }}</th><th>{{ labels.document.department }}</th><th>{{ labels.participants.col_role }}</th><th>{{ labels.participants.col_email }}</th></tr></thead>
-      <tbody>
-        {% for stakeholder in report.customer_list %}
-        <tr><td>{{ stakeholder.name }}</td><td>{{ stakeholder.department }}</td><td>{{ stakeholder.role }}</td><td>{{ stakeholder.email }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% endif %}
-  </section>
-  {% endif %}
-
-  {% if report.version_history %}
-  <section class="metadata-section">
-    <h1>{{ labels.version_history.heading }}</h1>
-    <table>
-      <thead>
-        <tr><th>{{ labels.version_history.col_version }}</th><th>{{ labels.version_history.col_date }}</th><th>{{ labels.version_history.col_contribution }}</th><th>{{ labels.version_history.col_description }}</th></tr>
-      </thead>
-      <tbody>
-        {% for version in report.version_history %}
-        <tr><td><code>{{ version.version }}</code></td><td>{{ version.date }}</td><td>{{ version.author }}</td><td>{{ version.description }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </section>
   {% endif %}
 
   <main class="report-content">

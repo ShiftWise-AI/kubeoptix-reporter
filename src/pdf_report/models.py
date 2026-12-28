@@ -34,8 +34,21 @@ class Author(ReportModel):
 
 
 class Customer(ReportModel):
-    name: str = ""
-    company: str = ""
+    name: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "name",
+            "displayName",
+            "responsible",
+            "responsibleName",
+            "contact_name",
+            "contactName",
+        ),
+    )
+    company: str = Field(
+        default="",
+        validation_alias=AliasChoices("company", "organization"),
+    )
     contact_email: str = Field(
         default="",
         validation_alias=AliasChoices("contact_email", "contactEmail", "email"),
@@ -49,6 +62,8 @@ class Customer(ReportModel):
             "customerId",
             "client_id",
             "clientId",
+            "project_id",
+            "projectId",
             "id",
         ),
     )
@@ -62,6 +77,10 @@ class CustomerStakeholder(ReportModel):
         validation_alias=AliasChoices("role", "position"),
     )
     email: str = ""
+    organization: str = Field(
+        default="",
+        validation_alias=AliasChoices("organization", "department"),
+    )
 
 
 class Revision(ReportModel):

@@ -90,6 +90,10 @@ def _records(value: Any, field: str) -> list[dict[str, str]]:
             for key in (
                 "name",
                 "displayName",
+                "responsible",
+                "responsibleName",
+                "contact_name",
+                "contactName",
                 "position",
                 "role",
                 "email",
@@ -100,11 +104,19 @@ def _records(value: Any, field: str) -> list[dict[str, str]]:
                 "contactEmail",
                 "contract_id",
                 "contractId",
+                "project_id",
+                "projectId",
+                "id",
             )
             if item.get(key) is not None
         }
         if "name" not in record and "displayName" in record:
             record["name"] = record["displayName"]
+        if "name" not in record:
+            for key in ("responsible", "responsibleName", "contact_name", "contactName"):
+                if key in record:
+                    record["name"] = record[key]
+                    break
         records.append(record)
     return records
 

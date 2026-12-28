@@ -143,6 +143,7 @@ class ReportPDFGenerator:
         version_history = cast(
             dict[str, str], translate(metadata.locale, "version_history")
         )
+        governance = cast(dict[str, str], translate(metadata.locale, "governance"))
         terms = cast(dict[str, Any], translate(metadata.locale, "terms"))
         current_version = (
             metadata.revision
@@ -157,17 +158,22 @@ class ReportPDFGenerator:
             or metadata.customer.name
             or metadata.project
         )
+        project_identifier = (
+            metadata.customer.contract_id or metadata.project or metadata.report_id
+        )
         return {
             "report": metadata,
             "logo_data_uri": metadata.logo_data_uri(),
             "generation_date": generation_date,
             "current_version": current_version,
             "client_identifier": client_identifier,
+            "project_identifier": project_identifier,
             "styles": (self.template_dir / "styles.css").read_text(encoding="utf-8"),
             "labels": {
                 "toc": translate(metadata.locale, "toc_title"),
                 "participants": participants,
                 "version_history": version_history,
+                "governance": governance,
                 "terms": terms,
                 "document": cast(
                     dict[str, str], translate(metadata.locale, "document_labels")

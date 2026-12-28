@@ -543,7 +543,7 @@ async def render_snapshot_pdf(
             logo_path=logo_path,
             authors=metadata["authors"],
             customer=metadata["customers"][0],
-            customer_list=metadata["customers"],
+            customer_list=metadata["customers"][1:],
             version_history=metadata["version_history"],
             locale=metadata["locale"],
             status=metadata["status"],

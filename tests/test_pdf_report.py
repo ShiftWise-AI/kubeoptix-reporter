@@ -100,6 +100,39 @@ def test_render_pdf_generates_pdf_file(tmp_path: Path) -> None:
     assert len(content) > 1000
 
 
+def test_institutional_pages_precede_toc_and_include_governance_data() -> None:
+    html = ReportPDFGenerator(
+        _metadata(),
+        "# Summary\n\nReport content.",
+    ).render_html()
+
+    cover_position = html.index('class="cover"')
+    history_position = html.index("Histórico de Versionamento")
+    authors_position = html.index("Dados dos Autores")
+    customer_position = html.index("Dados do Cliente")
+    toc_position = html.index("class=\"toc\"")
+
+    assert cover_position < history_position < authors_position < customer_position
+    assert customer_position < toc_position
+    assert "Descrição da Alteração" in html
+    assert "Customer List" in html
+    assert "Example Corp" in html
+    assert "Operations" in html
+    assert "CTR-42" in html
+    assert ".toc, .governance-page, .terms { break-before: page; }" in html
+
+
+def test_empty_customer_list_and_version_history_render_defaults() -> None:
+    html = ReportPDFGenerator(
+        _metadata(customer_list=[], version_history=[]),
+        "# Summary\n\nReport content.",
+    ).render_html()
+
+    assert "Versão inicial" in html
+    assert html.count('class="empty-state"') == 1
+    assert ">N/A</td>" in html
+
+
 @pytest.mark.parametrize(
     ("logo_bytes", "media_type"),
     [

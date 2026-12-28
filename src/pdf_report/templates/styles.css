@@ -51,7 +51,7 @@ body { margin: 0; line-height: 1.48; }
 .cover-meta dt { color: #60758f; font-size: 8pt; font-weight: 700; text-transform: uppercase; }
 .cover-meta dd { margin: 0; }
 
-.toc, .metadata-section, .terms { break-before: page; }
+.toc, .governance-page, .terms { break-before: page; }
 .toc ol { list-style: none; padding-left: 0; }
 .toc li { border-bottom: 1px dotted #b8c8db; margin: 0; padding: 2mm 0; }
 .toc-level-2 { margin-left: 8mm !important; }
@@ -63,6 +63,30 @@ h3 { font-size: 13pt; margin: 6mm 0 3mm; }
 h4, h5, h6 { font-size: 10.5pt; margin: 5mm 0 2mm; }
 p, ul, ol { orphans: 3; widows: 3; }
 a { color: #184eb2; text-decoration: none; }
+
+.customer-highlight {
+  background: #f4f7fb;
+  border-left: 4px solid #1f68da;
+  display: grid;
+  gap: 4mm 8mm;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 0 8mm;
+  padding: 5mm 6mm;
+}
+.customer-highlight div:first-child { grid-column: 1 / -1; }
+.customer-highlight dt {
+  color: #60758f;
+  font-size: 8pt;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.customer-highlight dd {
+  color: #0a2e5a;
+  font-size: 11pt;
+  font-weight: 700;
+  margin: 0;
+}
+.empty-state { color: #60758f; font-style: italic; text-align: center; }
 
 .report-section { break-before: page; }
 .report-section:first-child { break-before: auto; }
