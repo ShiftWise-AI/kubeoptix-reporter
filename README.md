@@ -52,30 +52,21 @@ flowchart LR
 
 ### Project Structure
 
-- `src/api.py`: API layer that stores Markdown files and renders PDFs
-- `wrapper/`: conversion and formatting utilities
-  - `md2pdf.py`: convert Markdown to PDF
-  - `md2docx.py`: convert Markdown to DOCX
-  - `md2excel.py`: convert Markdown tables to Excel worksheets
-  - `md2images.py`: extract images from Markdown and convert them to PNG
-  - `apply_pdf_template.py`: applies the report template and generates the final PDF
-  - `i18n/`: locale catalogs and rendering helpers used to localize the generated report (`pt-BR`, `en-US`, `es-ES`, `it-IT`)
-- `template/`: the ShiftWise PDF theme and logo
+- `src/api.py`: FastAPI entrypoint
+- `src/pdf_report/`: request models, Markdown parsing, templates, styles, and WeasyPrint rendering
+- `pdf_generator/`: report metadata models and analyzer manifest/bundle loading
+- `assets/default-logo.svg`: default corporate logo used when metadata does not provide an existing logo
 - `helm/kubeoptix-reporter/`: Helm chart for deployment
 - `install.sh`: validates access to OpenShift, installs or upgrades the Helm release, starts the build, and waits for the rollout
-- `requeriments.txt`: pinned Python runtime dependencies
+- `pyproject.toml`: runtime and test dependencies
 
 ## Prerequisites
 
 - Python 3.11+
 - `pip` and a virtual environment
-- local PDF generation requires the tools used by the selected wrapper:
-   - `pandoc` (the API can use the bundled copy supplied by `pypandoc_binary`)
-   - `weasyprint` for `wrapper/md2pdf.py`
-   - Ruby and the `asciidoctor-pdf` and `rouge` gems for the ShiftWise AI template renderer
-   - `cairosvg`, Pillow, and the other Python packages in `requeriments.txt` for template image processing
+- WeasyPrint native libraries: Pango, HarfBuzz, Fontconfig, and fonts
 
-The provided `Containerfile` installs Python, Ruby, the required native libraries, Python dependencies, and the `asciidoctor-pdf` and `rouge` gems. The local host still needs any commands required by the wrapper being run.
+The provided `Containerfile` uses Red Hat UBI 9 with Python 3.11 and installs the required native libraries.
 
 ## Quick Start
 
@@ -89,13 +80,13 @@ The provided `Containerfile` installs Python, Ruby, the required native librarie
 2. Install Python dependencies:
 
    ```bash
-   pip install -r requeriments.txt
+   pip install '.[test]'
    ```
 
 3. Start the API locally:
 
    ```bash
-   uvicorn src.api:app --host 0.0.0.0 --port 8000 --reload
+   python3 -m uvicorn src.api:app --host 0.0.0.0 --port 8000 --reload
    ```
 
 4. Validate the service:
@@ -104,11 +95,7 @@ The provided `Containerfile` installs Python, Ruby, the required native librarie
    curl http://localhost:8000/health
    ```
 
-The API listens on port `8000` by default. For local execution, create the configured report directory before saving a report if it does not already exist:
-
-```bash
-mkdir -p /app/data/reports
-```
+The API listens on port `8000` by default.
 
 ## Configuration
 
@@ -116,11 +103,10 @@ The service reads the following environment variables:
 
 | Variable | Required | Default | Description |
 | :--- | :---: | :--- | :--- |
-| `DATA_DIR` | No | `/app/data/reports` | Directory where Markdown reports are stored |
-| `PDF_TEMPLATE_DIR` | No | `/app/template` | Directory containing PDF template assets |
+| `KUBEOPTIX_API_HOST` | No | `0.0.0.0` | Container API bind host |
+| `KUBEOPTIX_API_PORT` | No | `8000` | Container API port |
 | `CONFIGURATIONS_API_URL` | No | `http://configurations-api:8000` | Configurations API base URL |
 | `LOG_LEVEL` | No | `INFO` | Application log level |
-Historical PDF rendering does not use environment metadata defaults. Report, appendices, assets, logo, locale, and metadata must all be present and verified in the version snapshot.
 
 ## Usage & Examples
 
@@ -138,63 +124,41 @@ Returns:
 { "status": "ok" }
 ```
 
-### Save a Markdown report
-
-```http
-PUT /report/{filename}
-POST /report/{filename}
-```
-
-The request body is the Markdown content. The filename must end in `.md`.
-
-```bash
-curl --data-binary @report.md \
-   -X PUT http://localhost:8000/report/report.md
-```
-
-The endpoint accepts only a plain filename ending in `.md`; path traversal and subdirectories are rejected. The file is written atomically and returns:
-
-```json
-{ "filename": "report.md", "status": "saved" }
-```
-
-### Download a Markdown report
-
-```http
-GET /report/{filename}
-```
-
-The response has media type `text/markdown` and returns `404` when the file does not exist.
-
 ### Generate a PDF report
 
 ```http
-GET /report/pdf?versionId={uuid}
+POST /render
 ```
 
-This endpoint does not render Markdown from the upload storage. It requests:
+The JSON body contains Markdown and optional rendering metadata:
 
-```http
-GET /versions/{versionId}/snapshot
+```json
+{
+  "markdown": "---\nlang: pt-BR\nreport_id: REP-42\nrevision: 3\n---\n# Relatório\n",
+  "lang": "pt-BR",
+  "report_id": "REP-42",
+  "revision": "3"
+}
 ```
-
-The incoming `Authorization` header is forwarded to the Configurations API and same-origin component URLs. The snapshot manifest is authoritative: every component must exist, use a valid SHA-256 checksum, and match its declared size. Current settings, files, metadata, and logo are never used as fallback. The snapshot locale must be one of `pt-BR`, `en-US`, `es-ES`, or `it-IT`.
 
 ```bash
 curl -f -o report.pdf \
-   -H "Authorization: Bearer ${TOKEN}" \
-   "http://localhost:8000/report/pdf?versionId=${VERSION_ID}"
+  -H 'Content-Type: application/json' \
+  --data @request.json \
+  http://localhost:8000/render
 ```
 
-The legacy route remains temporarily as an adapter:
+Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`. Request values override matching YAML front matter values.
 
-```http
-GET /report/{filename}/pdf?versionNumber=1.0
-```
+### Dashboard compatibility endpoints
 
-It resolves exactly one `versionId` before rendering. Zero matches return `404`; ambiguous aliases return `409`.
-
-The configurations API must be reachable from the reporter container. Its default base URL is `http://configurations-api:8000`.
+- `PUT` or `POST /report/{filename}` stores raw Markdown.
+- `GET /report/{filename}` returns stored Markdown.
+- `GET /report/{filename}/pdf` renders a stored Markdown report.
+- `GET /report/{versionId}/pdf` and `GET /report/pdf?versionId=...` render an
+  immutable snapshot retrieved from Configurations. An incoming `Authorization`
+  header is forwarded only to the Configurations service and its same-origin
+  component URLs.
 
 ### Report localization (i18n)
 
@@ -205,51 +169,20 @@ The generated report is fully localized from the locale copied into the immutabl
 - `es-ES`
 - `it-IT`
 
-Translations are centralized in [`wrapper/i18n/`](wrapper/i18n), with one message-catalog module per locale (`pt_br.py`, `en_us.py`, `es_es.py`, `it_it.py`) and shared rendering/validation helpers in `wrapper/i18n/__init__.py`. This is the single place to add or adjust translated report text; the Markdown/AsciiDoc generation code in `wrapper/apply_pdf_template.py` never hardcodes locale-specific strings.
-
-### Wrapper tools
-
-### Convert Markdown to PDF
-
-```bash
-python wrapper/md2pdf.py input.md output.pdf
-python wrapper/md2pdf.py ./docs ./pdf-output
-```
-
-This standalone wrapper uses Pandoc with WeasyPrint and is separate from the API's ShiftWise AI template flow.
-
-### Convert Markdown to DOCX
-
-```bash
-python wrapper/md2docx.py report.md
-```
-
-### Extract Markdown images and convert them to PNG
-
-```bash
-python wrapper/md2images.py ./docs ./files --verbose
-```
-
-### Convert Markdown tables to Excel files
-
-```bash
-python wrapper/md2excel.py --md-file report.md --files-dir ./files --inventory-events ./events.tsv
-```
-
 ### PDF generation details
 
-The PDF renderer combines the snapshot report and appendices, materializes only manifest-authorized assets and embedded PNG data URIs, applies the ShiftWise AI report template, and generates an A4 PDF using `pandoc` and `asciidoctor-pdf`. All fixed report text is localized through [`wrapper/i18n`](wrapper/i18n) using the snapshot locale. Colors, typography, spacing, cover, headers, footers, tables, links, and code blocks are centralized in [`template/styles/pdf/shiftwise-theme.yml`](template/styles/pdf/shiftwise-theme.yml).
+YAML front matter is parsed as metadata, Markdown tables and internal anchors are preserved, and EOF Base64 image references are passed to WeasyPrint. The renderer applies a fresh Jinja2 template and CSS, then exports an A4 PDF. CPU-bound rendering runs in a worker thread from the async endpoint.
 
 ## Development & Testing
 
 Install the test dependencies and run `pytest`:
 
 ```bash
-pip install -r requeriments.txt -r requirements-dev.txt
-pytest
+pip install '.[test]'
+python -m pytest tests
 ```
 
-The suite covers the four locale catalogs, historical snapshot validation and checksum enforcement, legacy ambiguity, localization, and PDF template preparation.
+The suite covers CI release automation, API rendering, supported locales, YAML front matter, Markdown tables, and Base64 image references.
 
 ### Helm deployment
 

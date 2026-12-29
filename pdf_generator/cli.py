@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from typing import Sequence
+
+from pdf_generator.loader import DEFAULT_REPORTS_PATH
+from pdf_generator.renderer import build_report_pdf
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Build a KubeOptix PDF from an analyzer report bundle."
+    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--input-dir",
+        type=Path,
+        help=f"report bundle directory (default: {DEFAULT_REPORTS_PATH})",
+    )
+    source.add_argument(
+        "--manifest",
+        type=Path,
+        help="specific .manifest.json report bundle",
+    )
+    parser.add_argument("--output", type=Path, required=True, help="output PDF path")
+    parser.add_argument(
+        "--metadata-json",
+        type=Path,
+        help="JSON file with report metadata",
+    )
+    logo_source = parser.add_mutually_exclusive_group()
+    logo_source.add_argument(
+        "--logo",
+        type=Path,
+        help="PNG or SVG logo to use on the cover",
+    )
+    logo_source.add_argument(
+        "--logo-base64",
+        help="base64-encoded or data URI PNG or SVG logo",
+    )
+    parser.add_argument(
+        "--no-appendix",
+        action="store_true",
+        help="omit report appendices",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        output = build_report_pdf(
+            input_dir=args.input_dir or DEFAULT_REPORTS_PATH,
+            output=args.output,
+            manifest=args.manifest,
+            metadata_json=args.metadata_json,
+            logo=args.logo,
+            logo_base64=args.logo_base64,
+            no_appendix=args.no_appendix,
+        )
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"error: {exc}\n")
+    print(output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="{{ metadata.lang }}" dir="{{ front_matter.get('dir') or 'ltr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="generator" content="kubeoptix-reporter {{ version }}">
+  <title>{{ metadata.report_id or "Report" }}</title>
+</head>
+<body>
+  {% if metadata.report_id or metadata.revision %}
+  <aside class="report-stamp">
+    {% if metadata.report_id %}<span>{{ metadata.report_id }}</span>{% endif %}
+    {% if metadata.revision %}<span>rev {{ metadata.revision }}</span>{% endif %}
+  </aside>
+  {% endif %}
+  <main>{{ body | safe }}</main>
+</body>
+</html>

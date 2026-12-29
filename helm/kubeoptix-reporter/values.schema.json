@@ -41,7 +41,8 @@
         "LOG_LEVEL": {
           "type": "string",
           "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "OFF"]
-        }
+        },
+        "CONFIGURATIONS_API_URL": {"type": "string", "format": "uri"}
       }
     },
     "service": {
