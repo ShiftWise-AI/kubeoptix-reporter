@@ -139,8 +139,7 @@ def test_build_report_pdf_uses_default_logo(
     assert output.read_bytes().startswith(b"%PDF-")
     assert output.stat().st_size > 100
     assert "data:image/png;base64," in rendered_html[0]
-    assert '<div class="appendix-section">' in rendered_html[0]
-    assert rendered_html[0].count('<div class="appendix-section">') == 1
+    assert rendered_html[0].count('<section class="appendix-landscape">') == 1
 
 
 def test_build_report_pdf_uses_custom_logo_and_omits_appendix(
@@ -227,7 +226,7 @@ def test_build_report_pdf_generates_complete_document_fallbacks(
     assert 'href="#summary"' not in html
     assert '<a class="toc-label" href="#appendix-1-appendix">' in html
     assert '<a class="toc-label" href="#appendix-1-raw-data">' in html
-    assert html.count('<div class="appendix-section">') == 1
+    assert html.count('<section class="appendix-landscape">') == 1
     assert "spec:\n  minReplicas: 2" in html
 
 
@@ -257,6 +256,34 @@ def test_cli_builds_pdf_from_specific_manifest(
 
     assert output.read_bytes().startswith(b"%PDF-")
     assert output.stat().st_size > 100
+
+
+@pytest.mark.parametrize("flag", ["--no-appendix", "--no-include-appendix"])
+def test_cli_excludes_inline_and_separate_appendices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    from pdf_generator.cli import main
+
+    (tmp_path / "report.md").write_text(
+        "# Report\n\n## 17. End\n\nExecutive text\n\n# Appendix A\n\nInline secret\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "report_appendix.md").write_text(
+        "# Raw data\n\nSeparate secret\n", encoding="utf-8"
+    )
+    captured: list[str] = []
+    original_html = renderer.HTML
+
+    def capture(*args: object, **kwargs: object):
+        captured.append(str(kwargs["string"]))
+        return original_html(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "HTML", capture)
+    assert main(["--input-dir", str(tmp_path), "--output", str(tmp_path / "out.pdf"), flag]) == 0
+    assert "Executive text" in captured[0]
+    assert "Inline secret" not in captured[0]
+    assert "Separate secret" not in captured[0]
+    assert '<section class="appendix-landscape">' not in captured[0]
 
 
 def _manifest_entry(

@@ -59,6 +59,7 @@ def build_report_pdf(
     logo: str | Path | bytes | None = None,
     logo_base64: str | None = None,
     no_appendix: bool = False,
+    include_appendix: bool = True,
 ) -> Path:
     if output is None:
         raise ValueError("--output is required")
@@ -94,11 +95,8 @@ def build_report_pdf(
     content, _ = render_markdown_pdf(
         "\n\n".join(component.text() for component in bundle.reports),
         metadata=metadata,
-        appendices=(
-            ()
-            if no_appendix
-            else tuple(component.text() for component in bundle.appendices)
-        ),
+        appendices=tuple(component.text() for component in bundle.appendices),
+        include_appendix=include_appendix and not no_appendix,
         base_url=bundle.root.as_uri(),
         assets_dir=bundle.assets_dir,
         manifest_path=bundle.manifest_path,
@@ -176,6 +174,7 @@ def render_markdown_pdf(
     *,
     metadata: ReportMetadata | None = None,
     appendices: Sequence[str] = (),
+    include_appendix: bool = True,
     base_url: str | Path | None = None,
     assets_dir: str | Path | None = None,
     manifest_path: str | Path | None = None,
@@ -191,12 +190,14 @@ def render_markdown_pdf(
     source_metadata = metadata or ReportMetadata()
     markdown, inline_appendices = _split_inline_appendices(markdown)
     appendices = (*appendices, *inline_appendices)
+    if not include_appendix:
+        appendices = ()
     initial = parse_markdown(
         markdown,
         assets_dir,
         manifest_path=manifest_path,
         asset_map=asset_map,
-        remove_appendix_link=bool(appendices),
+        remove_appendix_link=bool(appendices) or not include_appendix,
     )
     first_h1 = next(
         (item.title for item in initial.toc if item.level == 1),
@@ -220,7 +221,7 @@ def render_markdown_pdf(
             manifest_path=manifest_path,
             asset_map=asset_map,
             remove_first_h1=completed.title,
-            remove_appendix_link=bool(appendices),
+            remove_appendix_link=bool(appendices) or not include_appendix,
         )
 
     toc = _main_toc(parsed_report.toc)

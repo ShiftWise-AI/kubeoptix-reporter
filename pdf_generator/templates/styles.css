@@ -56,7 +56,7 @@
   }
 }
 
-@page appendix_landscape {
+@page appendix_page {
   size: A4 landscape;
   margin: 12mm 10mm 14mm 10mm;
 
@@ -65,6 +65,7 @@
     content: element(report-header);
     font-size: 7.5pt;
     color: var(--ko-text-secondary);
+    font-weight: 600;
     padding-bottom: 1.5mm;
   }
 
@@ -87,7 +88,7 @@
     content: string(doc-page-label) " " counter(page) " "
       string(doc-page-separator) " " counter(pages);
     font-size: 7.5pt;
-    color: var(--ko-text-secondary);
+    color: var(--ko-text-muted);
     padding-top: 1.5mm;
   }
 }
@@ -648,8 +649,8 @@ h3 {
   word-break: break-word;
 }
 
-.appendix-section {
-  page: appendix_landscape;
+.appendix-landscape {
+  page: appendix_page;
   break-before: page;
   page-break-before: always;
   font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
@@ -657,69 +658,77 @@ h3 {
   line-height: 1.22;
 }
 
-.appendix-section h1 {
+.appendix-landscape h1 {
   margin-bottom: 5mm;
   font-size: 16pt;
 }
 
-.appendix-section h2 {
+.appendix-landscape h2 {
   margin-top: 0.9em;
   font-size: 10pt;
 }
 
-.appendix-section h3 {
+.appendix-landscape h3 {
   font-size: 8pt;
 }
 
-.appendix-section table {
+.appendix-landscape table {
   width: 100%;
   margin: 2.5mm 0 4mm;
+  border-collapse: collapse;
   table-layout: fixed;
   font-size: 6.8pt;
-  line-height: 1.25;
+  line-height: 1.22;
 }
 
-.appendix-section th,
-.appendix-section td {
-  padding: 3px 4px;
+.appendix-landscape table:not(.six-column-table):not(.seven-column-table) {
+  table-layout: auto;
+  font-size: 7.5pt;
 }
 
-.appendix-section .seven-column-table td:nth-child(1) {
+.appendix-landscape th,
+.appendix-landscape td {
+  padding: 2.5px 4px;
+  vertical-align: top;
+}
+
+.appendix-landscape .seven-column-table th:nth-child(1),
+.appendix-landscape .seven-column-table td:nth-child(1) {
   width: 6%;
   white-space: nowrap;
 }
 
-.appendix-section .seven-column-table th:nth-child(2),
-.appendix-section .seven-column-table td:nth-child(2) {
-  width: 16%;
+.appendix-landscape .seven-column-table th:nth-child(2),
+.appendix-landscape .seven-column-table td:nth-child(2) {
+  width: 15%;
 }
 
-.appendix-section .seven-column-table th:nth-child(3),
-.appendix-section .seven-column-table td:nth-child(3) {
+.appendix-landscape .seven-column-table th:nth-child(3),
+.appendix-landscape .seven-column-table td:nth-child(3) {
   width: 17%;
 }
 
-.appendix-section .seven-column-table th:nth-child(4),
-.appendix-section .seven-column-table td:nth-child(4) {
+.appendix-landscape .seven-column-table th:nth-child(4),
+.appendix-landscape .seven-column-table td:nth-child(4) {
   width: 24%;
 }
 
-.appendix-section .seven-column-table th:nth-child(5),
-.appendix-section .seven-column-table td:nth-child(5) {
-  width: 21%;
+.appendix-landscape .seven-column-table th:nth-child(5),
+.appendix-landscape .seven-column-table td:nth-child(5) {
+  width: 19%;
 }
 
-.appendix-section .seven-column-table th:nth-child(6),
-.appendix-section .seven-column-table td:nth-child(6) {
+.appendix-landscape .seven-column-table th:nth-child(6),
+.appendix-landscape .seven-column-table td:nth-child(6) {
   width: 11%;
 }
 
-.appendix-section .seven-column-table th:nth-child(7),
-.appendix-section .seven-column-table td:nth-child(7) {
-  width: 5%;
+.appendix-landscape .seven-column-table th:nth-child(7),
+.appendix-landscape .seven-column-table td:nth-child(7) {
+  width: 8%;
 }
 
-.appendix-section + .appendix-section {
+.appendix-landscape + .appendix-landscape {
   break-before: page;
 }
 

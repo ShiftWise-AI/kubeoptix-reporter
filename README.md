@@ -139,7 +139,8 @@ The JSON body contains Markdown and optional rendering metadata:
   "markdown": "---\nlang: pt-BR\nreport_id: REP-42\nrevision: 3\n---\n# Relatório\n",
   "lang": "pt-BR",
   "report_id": "REP-42",
-  "revision": "3"
+  "revision": "3",
+  "include_appendix": true
 }
 ```
 
@@ -151,6 +152,7 @@ curl -f -o report.pdf \
 ```
 
 Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`. Request values override matching YAML front matter values.
+Set `include_appendix` to `false` to omit inline and separate appendices.
 
 ### Dashboard compatibility endpoints
 
@@ -165,6 +167,10 @@ Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`. Request values ove
   immutable version. A version belonging to a different local document fails
   explicitly rather than exporting the current report.
 
+All PDF GET endpoints accept `include_appendix=false` to omit appendices.
+The CLI includes appendices by default; use `--no-appendix` or
+`--no-include-appendix` for an executive report.
+
 ### Report localization (i18n)
 
 The report uses the Markdown frontmatter `lang` (or `babel-lang`) first, then the document locale, defaulting to `en-US`. Supported BCP 47 locales are:
@@ -176,7 +182,7 @@ The report uses the Markdown frontmatter `lang` (or `babel-lang`) first, then th
 
 ### PDF generation details
 
-YAML front matter is parsed as metadata, Markdown tables and internal anchors are preserved, and EOF Base64 image references are passed to WeasyPrint. The renderer applies a fresh Jinja2 template and CSS, then exports an A4 PDF. CPU-bound rendering runs in a worker thread from the async endpoint.
+YAML front matter is parsed as metadata, Markdown tables and internal anchors are preserved, and EOF Base64 image references are passed to WeasyPrint. The renderer applies a fresh Jinja2 template and CSS, then exports an A4 PDF with landscape appendix pages. CPU-bound rendering runs in a worker thread from the async endpoint.
 
 ## Development & Testing
 

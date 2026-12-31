@@ -133,7 +133,28 @@ def test_resolves_current_version(configuration: Path, identifier: str) -> None:
         ("0.1", "2026-01-01 12:30 UTC", "Ana Author", "Change 1"),
         ("0.2", "2026-01-02 12:30 UTC", "Ana Author", "Change 2"),
     ]
-    assert len(document.appendices) == 1
+    assert document.appendices == ("# Appendix\n\n## Raw data\n",)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["/report/doc-1/pdf", "/report/doc-1.md/pdf", "/report/pdf?versionId=ver-2"],
+)
+def test_document_appendix_flag(
+    configuration: Path,
+    rendered_html: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+) -> None:
+    monkeypatch.setattr(api, "REPORTS_DIR", configuration)
+    client = TestClient(api.app)
+    assert client.get(url).status_code == 200
+    assert "Raw data" in rendered_html[-1]
+    assert '<section class="appendix-landscape">' in rendered_html[-1]
+    separator = "&" if "?" in url else "?"
+    assert client.get(f"{url}{separator}include_appendix=false").status_code == 200
+    assert "Raw data" not in rendered_html[-1]
+    assert '<section class="appendix-landscape">' not in rendered_html[-1]
 
 
 def test_requested_version_and_unknown_identifier(configuration: Path) -> None:

@@ -52,6 +52,7 @@ async def _pdf_response(
     base_url: str | Path | None = None,
     disposition: str = "inline",
     document: ResolvedDocument | None = None,
+    appendices: tuple[str, ...] = (),
 ) -> Response:
     try:
         result = await asyncio.to_thread(
@@ -59,6 +60,7 @@ async def _pdf_response(
             request,
             base_url=base_url,
             **({"document": document} if document else {}),
+            **({"appendices": appendices} if appendices else {}),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -128,17 +130,20 @@ def _snapshot_markdown(
             component.path,
         ),
     )
-    reports: list[str] = []
-    for component in documents:
-        text = component.content.decode("utf-8")
-        if component.kind == "appendix" and text.startswith("---\n"):
-            closing = text.find("\n---\n", 4)
-            if closing != -1:
-                text = text[closing + 5 :]
-        reports.append(text)
-    combined = "\n\n".join(reports)
+    combined = "\n\n".join(
+        _snapshot_component_text(component) for component in documents
+    )
     (snapshot_path / "combined.md").write_text(combined, encoding="utf-8")
     return combined
+
+
+def _snapshot_component_text(component: SnapshotComponent) -> str:
+    text = component.content.decode("utf-8")
+    if component.kind == "appendix" and text.startswith("---\n"):
+        closing = text.find("\n---\n", 4)
+        if closing != -1:
+            text = text[closing + 5 :]
+    return text
 
 
 async def _resolve_document(
@@ -154,9 +159,13 @@ async def _resolve_document(
         ) from exc
 
 
-async def _document_pdf_response(document: ResolvedDocument) -> Response:
+async def _document_pdf_response(
+    document: ResolvedDocument, include_appendix: bool = True
+) -> Response:
     try:
-        request = RenderRequest(markdown="\n\n".join(document.reports))
+        request = RenderRequest(
+            markdown="\n\n".join(document.reports), include_appendix=include_appendix
+        )
     except ValidationError as exc:
         raise HTTPException(
             status_code=422, detail="Conteúdo inválido em documents.json"
@@ -168,10 +177,11 @@ async def _render_snapshot_pdf(
     version_id: str,
     authorization: str | None,
     document_id: str | None = None,
+    include_appendix: bool = True,
 ) -> Response:
     document = await _resolve_document(document_id, version_id=version_id)
     if document is not None:
-        return await _document_pdf_response(document)
+        return await _document_pdf_response(document, include_appendix)
     try:
         snapshot = await fetch_version_snapshot(
             CONFIGURATIONS_API_URL, version_id, authorization, document_id=document_id
@@ -191,7 +201,24 @@ async def _render_snapshot_pdf(
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(component.content)
         markdown = await asyncio.to_thread(
-            _snapshot_markdown, workspace, snapshot.components
+            _snapshot_markdown,
+            workspace,
+            tuple(
+                component
+                for component in snapshot.components
+                if component.kind == "report"
+            ),
+        )
+        appendices = (
+            tuple(
+                _snapshot_component_text(component)
+                for component in sorted(
+                    (item for item in snapshot.components if item.kind == "appendix"),
+                    key=lambda item: (item.ordinal, item.path),
+                )
+            )
+            if include_appendix
+            else ()
         )
         return await _pdf_response(
             RenderRequest(
@@ -199,8 +226,10 @@ async def _render_snapshot_pdf(
                 lang=snapshot.metadata.get("locale"),
                 report_id=snapshot.metadata.get("report_id"),
                 revision=snapshot.metadata.get("revision"),
+                include_appendix=include_appendix,
             ),
             base_url=workspace,
+            appendices=appendices,
         )
     except (OSError, UnicodeError, ValidationError) as exc:
         raise HTTPException(
@@ -215,9 +244,10 @@ async def get_report_pdf_by_version(
     request: Request,
     version_id: str = Query(..., alias="versionId"),
     document_id: str | None = Query(None, alias="documentId"),
+    include_appendix: bool = True,
 ) -> Response:
     return await _render_snapshot_pdf(
-        version_id, request.headers.get("Authorization"), document_id
+        version_id, request.headers.get("Authorization"), document_id, include_appendix
     )
 
 
@@ -253,6 +283,7 @@ async def get_report_pdf(
     ),
     version_number: str | None = Query(None, alias="versionNumber"),
     version_id: str | None = Query(None, alias="versionId"),
+    include_appendix: bool = True,
 ) -> Response:
     if version_number is not None and version_id is not None:
         raise HTTPException(
@@ -266,14 +297,18 @@ async def get_report_pdf(
             version_number=version_number,
         )
         if document is not None:
-            return await _document_pdf_response(document)
+            return await _document_pdf_response(document, include_appendix)
     if not filename.lower().endswith(".md") and not version_number and not version_id:
         return await _render_snapshot_pdf(
-            filename, request.headers.get("Authorization")
+            filename,
+            request.headers.get("Authorization"),
+            include_appendix=include_appendix,
         )
     if version_id:
         return await _render_snapshot_pdf(
-            version_id, request.headers.get("Authorization")
+            version_id,
+            request.headers.get("Authorization"),
+            include_appendix=include_appendix,
         )
     if version_number:
         try:
@@ -289,29 +324,33 @@ async def get_report_pdf(
                 detail={"code": exc.code, "message": exc.detail},
             ) from exc
         return await _render_snapshot_pdf(
-            resolved_version_id, request.headers.get("Authorization")
+            resolved_version_id,
+            request.headers.get("Authorization"),
+            include_appendix=include_appendix,
         )
 
     report_path = _report_path(filename)
     if not report_path.is_file():
         document = await _resolve_document(report_path.stem)
         if document is not None:
-            return await _document_pdf_response(document)
+            return await _document_pdf_response(document, include_appendix)
         raise HTTPException(
             status_code=404, detail=f"Arquivo não encontrado: {filename}"
         )
     try:
         markdown = await asyncio.to_thread(report_path.read_text, encoding="utf-8")
         appendix = report_path.with_name(f"{report_path.stem}_appendix.md")
-        if appendix.is_file():
+        appendices = ()
+        if include_appendix and appendix.is_file():
             appendix_text = await asyncio.to_thread(appendix.read_text, encoding="utf-8")
-            markdown = f"{markdown}\n\n{appendix_text}"
+            appendices = (appendix_text,)
     except (OSError, UnicodeError) as exc:
         raise HTTPException(
             status_code=500, detail="Não foi possível ler o relatório"
         ) from exc
     return await _pdf_response(
-        RenderRequest(markdown=markdown),
+        RenderRequest(markdown=markdown, include_appendix=include_appendix),
         base_url=report_path.parent,
         document=await _resolve_document(report_path.stem, markdown=markdown),
+        appendices=appendices,
     )

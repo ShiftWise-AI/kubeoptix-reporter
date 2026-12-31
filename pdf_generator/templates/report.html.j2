@@ -376,15 +376,15 @@
   {% if appendices or appendix_body %}
   <section class="appendices">
     {% if appendix_body %}
-      <div class="appendix-section">
+      <section class="appendix-landscape">
         {{ appendix_body | safe }}
-      </div>
+      </section>
     {% else %}
       {% for item in appendices %}
-        <div class="appendix-section">
+        <section class="appendix-landscape">
           {% if item.title %}<h1>{{ item.title }}</h1>{% endif %}
           {{ (item.html or item) | safe }}
-        </div>
+        </section>
       {% endfor %}
     {% endif %}
   </section>

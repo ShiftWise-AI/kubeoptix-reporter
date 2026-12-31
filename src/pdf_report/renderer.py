@@ -21,6 +21,7 @@ def render_pdf(
     *,
     base_url: str | Path | None = None,
     document: ResolvedDocument | None = None,
+    appendices: tuple[str, ...] = (),
 ) -> RenderResult:
     overrides = {
         "lang": request.lang,
@@ -35,7 +36,8 @@ def render_pdf(
     content, metadata = render_markdown_pdf(
         request.markdown,
         metadata=metadata,
-        appendices=document.appendices if document else (),
+        appendices=(*(document.appendices if document else ()), *appendices),
+        include_appendix=request.include_appendix,
         manifest_metadata=(
             {"locale": document.locale}
             if document and document.locale in SUPPORTED_LANGUAGES

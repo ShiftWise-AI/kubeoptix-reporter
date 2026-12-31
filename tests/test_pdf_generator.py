@@ -425,7 +425,7 @@ def test_complete_template_localizes_required_sections_and_metadata(
     assert metadata.customers[0].company == "demo"
     assert '<main class="report-body">' in html
     assert not re.search(r'<main class="report-body">\s*<h1', html)
-    assert '<div class="appendix-section">' in html
+    assert '<section class="appendix-landscape">' in html
     assert '<table class="seven-column-table">' in html
     assert "ShiftWise AI · KubeOptix · Rev" in html
     assert "Red Hat OpenShift" in html
@@ -474,7 +474,8 @@ def test_pdf_styles_keep_yaml_and_appendix_layout_requirements() -> None:
     ).read_text(encoding="utf-8")
 
     assert "margin: 12mm 10mm 14mm 10mm;" in styles
-    assert "page: appendix_landscape;" in styles
+    assert "@page appendix_page {\n  size: A4 landscape;" in styles
+    assert "page: appendix_page;" in styles
     assert "table-layout: fixed;" in styles
     assert "font-size: 6.8pt;" in styles
     assert "white-space: pre-wrap;" in styles
@@ -494,13 +495,91 @@ def test_pdf_styles_keep_yaml_and_appendix_layout_requirements() -> None:
     ):
         assert declaration in styles
     assert "width: 6%;" in styles
-    assert "width: 16%;" in styles
+    assert "width: 15%;" in styles
     assert "width: 17%;" in styles
     assert "width: 24%;" in styles
-    assert "width: 21%;" in styles
+    assert "width: 19%;" in styles
     assert "width: 11%;" in styles
-    assert "width: 5%;" in styles
+    assert "width: 8%;" in styles
     assert "target-counter(attr(href), page)" in styles
+    for column, width in enumerate((6, 15, 17, 24, 19, 11, 8), 1):
+        assert re.search(
+            rf"\.appendix-landscape \.seven-column-table th:nth-child\({column}\),\s*"
+            rf"\.appendix-landscape \.seven-column-table td:nth-child\({column}\)\s*"
+            rf"\{{\s*width:\s*{width}%;",
+            styles,
+        )
+    assert re.search(
+        r"td:nth-child\(1\)\s*\{\s*width:\s*6%;\s*white-space:\s*nowrap;",
+        styles,
+    )
+
+
+def test_appendix_tables_render_on_landscape_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    rendered = []
+    markup: list[str] = []
+    original_html = renderer.HTML
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            markup.append(str(kwargs["string"]))
+            self.delegate = original_html(*args, **kwargs)
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            document = self.delegate.render(*args, **kwargs)
+            rendered.append(document)
+            return document.write_pdf()
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+    seven = "| " + " | ".join(["Source ID", "Domain", "Resource", "Endpoint", "Path", "Freshness", "Finding"]) + " |\n"
+    six = "| " + " | ".join(["A"] * 6) + " |\n"
+    two = "| A | B |\n| --- | --- |\n| a | b |\n"
+    renderer.render_markdown_pdf(
+        "# Report\n\n## 17. End\n\nText\n",
+        appendices=(
+            "# Appendix A\n\n" + seven + "| " + " | ".join(["---"] * 7) + " |\n"
+            + "".join(
+                f"| S-{index:04d} | domain | resource | endpoint | path | fresh | finding |\n"
+                for index in range(1884, 1964)
+            ) + "\n"
+            + six + "| " + " | ".join(["---"] * 6) + " |\n"
+            + "| a | b | c | d | e | f |\n\n" + two,
+        ),
+    )
+    pages = rendered[0].pages
+    assert any(page.width < page.height for page in pages)
+    assert pages[-1].width == pytest.approx(297 * 96 / 25.4)
+    assert pages[-1].height == pytest.approx(210 * 96 / 25.4)
+    landscape = [page for page in pages if page.width > page.height]
+    assert len(landscape) <= 4
+    table = next(
+        box
+        for box in landscape[0]._page_box.descendants()
+        if box.__class__.__name__ == "TableBox"
+        and box.element.get("class") == "seven-column-table"
+    )
+    cells = [
+        box for box in table.descendants()
+        if box.__class__.__name__ == "TableCellBox" and box.element_tag == "th"
+    ][:7]
+    widths = [cell.border_width() for cell in cells]
+    assert len(widths) == 7
+    assert [width / sum(widths) for width in widths] == pytest.approx(
+        [0.06, 0.15, 0.17, 0.24, 0.19, 0.11, 0.08], abs=0.002
+    )
+    assert '<table class="seven-column-table">' in markup[0]
+    assert '<table class="six-column-table">' in markup[0]
+    styles = (renderer.TEMPLATE_DIR / "styles.css").read_text(encoding="utf-8")
+    assert re.search(
+        r"table:not\(\.six-column-table\):not\(\.seven-column-table\)\s*"
+        r"\{\s*table-layout:\s*auto;\s*font-size:\s*7\.5pt;",
+        styles,
+    )
+    assert "padding: 2.5px 4px;" in styles
 
 
 def _manifest_entry(

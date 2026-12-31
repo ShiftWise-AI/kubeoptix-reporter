@@ -137,7 +137,7 @@ def parse_markdown(
     _replace_status_emoji_tokens(tokens)
     _group_image_captions(tokens)
     html = parser.renderer.render(tokens, parser.options, {})
-    html = _mark_seven_column_tables(html)
+    html = _mark_dense_tables(html)
     html = _break_inline_code(html)
     return ParsedMarkdown(metadata=metadata, html=html, toc=toc)
 
@@ -656,16 +656,17 @@ def _break_inline_code(html: str) -> str:
     )
 
 
-def _mark_seven_column_tables(html: str) -> str:
+def _mark_dense_tables(html: str) -> str:
     def mark_table(match: re.Match[str]) -> str:
         table = match.group(0)
         first_row_end = table.find("</tr>")
         first_row = table if first_row_end == -1 else table[:first_row_end]
-        if len(_TABLE_ROW_CELL_PATTERN.findall(first_row)) != 7:
+        columns = len(_TABLE_ROW_CELL_PATTERN.findall(first_row))
+        if columns not in (6, 7):
             return table
         return re.sub(
             r"<table\b",
-            '<table class="seven-column-table"',
+            f'<table class="{"six" if columns == 6 else "seven"}-column-table"',
             table,
             count=1,
             flags=re.IGNORECASE,

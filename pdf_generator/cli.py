@@ -41,8 +41,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-appendix",
-        action="store_true",
+        dest="include_appendix",
+        action="store_false",
         help="omit report appendices",
+    )
+    parser.add_argument(
+        "--include-appendix",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="include report appendices (default: enabled)",
     )
     return parser
 
@@ -58,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             metadata_json=args.metadata_json,
             logo=args.logo,
             logo_base64=args.logo_base64,
-            no_appendix=args.no_appendix,
+            include_appendix=args.include_appendix,
         )
     except (OSError, ValueError) as exc:
         parser.exit(1, f"error: {exc}\n")
