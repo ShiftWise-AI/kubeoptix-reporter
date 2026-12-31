@@ -119,6 +119,8 @@ def load_report(
 ) -> ReportBundle:
     source = Path(reports_path).resolve()
     if source.is_file():
+        if source.suffix.lower() == ".md":
+            return _load_fallback_bundle(source.parent, metadata, source)
         if (
             source.name != "manifest.json"
             and not source.name.endswith(".manifest.json")
@@ -212,9 +214,20 @@ def _load_manifest_bundle(
 def _load_fallback_bundle(
     root: Path,
     metadata: ReportMetadata | Mapping[str, Any] | None,
+    report_path: Path | None = None,
 ) -> ReportBundle:
     paths = sorted(
-        (path for path in root.glob("*.md") if path.is_file() and not path.is_symlink()),
+        (
+            path
+            for path in root.glob("*.md")
+            if path.is_file()
+            and not path.is_symlink()
+            and (
+                report_path is None
+                or path == report_path
+                or path.name == f"{report_path.stem}_appendix.md"
+            )
+        ),
         key=lambda path: (bool(_APPENDIX_PATTERN.search(path.name)), path.name),
     )
     if not paths:

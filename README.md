@@ -39,14 +39,14 @@ KubeOptix Reporter is a FastAPI service that stores Markdown reports and generat
 
 ## Architecture & Ecosystem Role
 
-The Dashboard sends PDF requests to Reporter with immutable `documentId` and `versionId` values. Reporter retrieves the version metadata, manifest, and archive from Configurations' `/documents/{documentId}/versions/{versionId}` endpoints, verifies every component, and renders the PDF without consulting current report files or metadata. Version-only requests retain the aggregate snapshot contract for compatibility.
+The Dashboard sends PDF requests to Reporter with immutable `documentId` and `versionId` values. Reporter resolves matching versions and their Markdown components directly from the shared `documents.json`. If no matching local document is available, version requests retain the Configurations API snapshot and checksum verification contract. Local resolution does not contact the Configurations API or validate an incoming authorization header; restrict access to the Reporter endpoints at the deployment boundary.
 
 ```mermaid
 flowchart LR
     Dashboard[KubeOptix Dashboard] --> Reporter[Reporter API]
     Reporter --> Files[Uploaded Markdown storage]
-    Reporter --> Configurations[Configurations API]
-    Configurations --> Metadata[(Document metadata and versions)]
+    Reporter --> Metadata[(documents.json)]
+    Reporter -. snapshot fallback .-> Configurations[Configurations API]
     Reporter --> PDF[Localized PDF]
 ```
 
@@ -107,6 +107,8 @@ The service reads the following environment variables:
 | `KUBEOPTIX_API_PORT` | No | `8000` | Container API port |
 | `CONFIGURATIONS_API_URL` | No | `http://configurations-api:8000` | Configurations API base URL |
 | `LOG_LEVEL` | No | `INFO` | Application log level |
+| `KUBEOPTIX_CONFIG_DIR` | No | `/app/data/configuration` | Directory containing `documents.json` (report metadata, versions and components) |
+| `APP_VERSION` | No | — | Reporter version and fallback engine version printed on the PDF |
 
 ## Usage & Examples
 
@@ -154,19 +156,18 @@ Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`. Request values ove
 
 - `PUT` or `POST /report/{filename}` stores raw Markdown.
 - `GET /report/{filename}` returns stored Markdown.
-- `GET /report/{filename}/pdf` renders a stored Markdown report.
+- `GET /report/{filename}/pdf` renders a stored Markdown report enriched with matching current document metadata, or the document's components if the file is absent.
 - `GET /report/{versionId}/pdf` and `GET /report/pdf?versionId=...` render an
-  immutable snapshot retrieved from Configurations. An incoming `Authorization`
-  header is forwarded only to the Configurations service and its same-origin
-  component URLs.
+  immutable version from `documents.json`, falling back to the Configurations API.
+  An incoming `Authorization` header is forwarded only to the Configurations
+  service and its same-origin component URLs; it is not checked for local reads.
 - `GET /report/pdf?documentId=...&versionId=...` renders a document-scoped
-  immutable version using its metadata, manifest, and ZIP archive. This is the
-  Dashboard version history contract; a missing version fails explicitly rather
-  than exporting the current report.
+  immutable version. A version belonging to a different local document fails
+  explicitly rather than exporting the current report.
 
 ### Report localization (i18n)
 
-The generated report is fully localized from the locale copied into the immutable version snapshot. Only four BCP 47 locales are supported, with no fallback:
+The report uses the Markdown frontmatter `lang` (or `babel-lang`) first, then the document locale, defaulting to `en-US`. Supported BCP 47 locales are:
 
 - `pt-BR`
 - `en-US`

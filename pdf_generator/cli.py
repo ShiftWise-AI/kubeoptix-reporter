@@ -16,7 +16,7 @@ def _parser() -> argparse.ArgumentParser:
     source.add_argument(
         "--input-dir",
         type=Path,
-        help=f"report bundle directory (default: {DEFAULT_REPORTS_PATH})",
+        help=f"report bundle directory or Markdown file (default: {DEFAULT_REPORTS_PATH})",
     )
     source.add_argument(
         "--manifest",
@@ -33,11 +33,11 @@ def _parser() -> argparse.ArgumentParser:
     logo_source.add_argument(
         "--logo",
         type=Path,
-        help="PNG or SVG logo to use on the cover",
+        help="PNG, SVG, JPEG or WebP logo to use in the report",
     )
     logo_source.add_argument(
         "--logo-base64",
-        help="base64-encoded or data URI PNG or SVG logo",
+        help="base64-encoded or data URI PNG, SVG, JPEG or WebP logo",
     )
     parser.add_argument(
         "--no-appendix",

@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, Mapping, NamedTuple
+import unicodedata
 from urllib.parse import quote
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from markupsafe import Markup, escape
 from mdit_py_plugins.anchors import anchors_plugin
 import yaml
 
@@ -25,13 +27,11 @@ _REFERENCE_DEFINITION_PATTERN = re.compile(
 )
 _FENCE_PATTERN = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
 _NAVIGATION_HEADING_PATTERN = re.compile(
-    r"^ {0,3}###[ \t]+Report[ \t]+navigation[ \t]*#*[ \t]*$",
+    r"^ {0,3}###[ \t]+(?:Report[ \t]+navigation|"
+    r"Navegação[ \t]+do[ \t]+relatório)[ \t]*#*[ \t]*$",
     re.IGNORECASE,
 )
 _HEADING_PATTERN = re.compile(r"^ {0,3}(?P<marks>#{1,3})[ \t]+")
-_TABLE_CELL_PATTERN = re.compile(
-    r"<td\b[^>]*>.*?</td>", re.IGNORECASE | re.DOTALL
-)
 _TABLE_PATTERN = re.compile(
     r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL
 )
@@ -39,7 +39,7 @@ _TABLE_ROW_CELL_PATTERN = re.compile(r"<t[hd]\b[^>]*>", re.IGNORECASE)
 _CODE_PATTERN = re.compile(
     r"<code\b[^>]*>.*?</code>", re.IGNORECASE | re.DOTALL
 )
-_CODE_BREAK_PATTERN = re.compile(r"([/.\-_,=])")
+_CODE_BREAK_PATTERN = re.compile(r"([/.\-_,=:])")
 _ASSET_ID_PATTERN = re.compile(r"[^a-z0-9]+")
 
 _EMOJI_REPLACEMENTS = {
@@ -51,6 +51,43 @@ _EMOJI_REPLACEMENTS = {
     "⚪": ("○", "neutral", "white"),
 }
 _STATUS_EMOJI_PATTERN = re.compile("|".join(_EMOJI_REPLACEMENTS))
+_FIELD_ALIASES = {
+    alias: name
+    for name, aliases in {
+        "report_id": ("report_id", "reportid", "document_id"),
+        "revision": ("revision",),
+        "namespace": ("namespace",),
+        "generated_at": (
+            "generated_at",
+            "generated",
+            "generation_date",
+            "gerado_em",
+            "generado_el",
+            "generado_en",
+            "generato_il",
+        ),
+        "engine": ("engine", "producer"),
+        "engine_version": (
+            "engine_version",
+            "core_ai_version",
+            "versao_do_core_ai",
+            "version_de_core_ai",
+            "versione_core_ai",
+        ),
+        "openshift_version": (
+            "openshift_version",
+            "ocp_version",
+            "platform_version",
+            "versao_do_openshift",
+            "versao_da_plataforma",
+            "version_de_openshift",
+            "versione_di_openshift",
+        ),
+        "snapshot_hash": ("snapshot_hash",),
+        "title": ("title",),
+    }.items()
+    for alias in aliases
+}
 
 
 @dataclass(frozen=True)
@@ -75,6 +112,7 @@ def parse_markdown(
     asset_map: Mapping[str, str | Path] | None = None,
     remove_first_h1: str | None = None,
     heading_id_prefix: str | None = None,
+    remove_appendix_link: bool = False,
 ) -> ParsedMarkdown:
     metadata, content = extract_front_matter(markdown)
     if remove_first_h1 is not None:
@@ -91,13 +129,16 @@ def parse_markdown(
     )
     tokens = parser.parse(content)
     _replace_optimized_image_sources(tokens, image_replacements)
+    if remove_appendix_link:
+        _remove_appendix_link_section(tokens)
     if heading_id_prefix:
         _prefix_heading_ids(tokens, heading_id_prefix)
     toc = _toc(tokens)
     _replace_status_emoji_tokens(tokens)
+    _group_image_captions(tokens)
     html = parser.renderer.render(tokens, parser.options, {})
     html = _mark_seven_column_tables(html)
-    html = _break_long_table_code(html)
+    html = _break_inline_code(html)
     return ParsedMarkdown(metadata=metadata, html=html, toc=toc)
 
 
@@ -108,6 +149,84 @@ def parse_report(bundle: ReportBundle) -> ParsedMarkdown:
         manifest_path=bundle.manifest_path,
         asset_map=bundle.asset_map,
     )
+
+
+def extract_document_fields(markdown: str) -> dict[str, str]:
+    """Read key/value tables and the columnar summary table of a report."""
+    fields: dict[str, str] = {}
+    for rows in _pipe_tables(markdown):
+        header = [_field_name(cell) for cell in rows[0]]
+        has_separator = len(rows) > 1 and all(
+            re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in rows[1]
+        )
+        if (
+            "namespace" in header
+            and {"generated_at", "engine_version", "openshift_version"} & set(header)
+        ):
+            if len(rows) < 3 or not has_separator:
+                continue
+            # rows[1] is the ":---" separator, so values start at rows[2].
+            pairs = [list(pair) for pair in zip(rows[0], rows[2])]
+        elif len(rows[0]) == 2:
+            pairs = rows[2:] if has_separator and header[0] == "namespace" else rows
+        else:
+            continue
+        for pair in pairs:
+            if len(pair) != 2:
+                continue
+            name = _field_name(pair[0])
+            value = _plain_table_text(pair[1])
+            if name and value and not re.fullmatch(r"[-:— ]+", value):
+                fields.setdefault(name, value)
+    return fields
+
+
+def summary_engine_version(fields: Mapping[str, str]) -> str | None:
+    value = fields.get("engine_version")
+    if not value:
+        return None
+    match = re.fullmatch(
+        r"(?:kubeoptix-core-ai[ /:]+)?(v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)",
+        value,
+        flags=re.IGNORECASE,
+    )
+    return match.group(1) if match else None
+
+
+def _pipe_tables(markdown: str) -> list[list[list[str]]]:
+    tables: list[list[list[str]]] = []
+    rows: list[list[str]] = []
+    fence: str | None = None
+    for line in [*markdown.splitlines(), ""]:
+        match = _FENCE_PATTERN.match(line)
+        if match:
+            marker = match.group("fence")
+            if fence is None:
+                fence = marker
+            elif marker.startswith(fence):
+                fence = None
+        stripped = line.strip()
+        if fence is None and stripped.startswith("|") and stripped.endswith("|"):
+            rows.append(
+                [cell.strip() for cell in re.split(r"(?<!\\)\|", stripped[1:-1])]
+            )
+        elif rows:
+            tables.append(rows)
+            rows = []
+    return tables
+
+
+def _field_name(cell: str) -> str | None:
+    plain = unicodedata.normalize("NFKD", _plain_table_text(cell))
+    plain = plain.encode("ascii", "ignore").decode().casefold()
+    return _FIELD_ALIASES.get(re.sub(r"[^a-z0-9]+", "_", plain).strip("_"))
+
+
+def _plain_table_text(value: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", value)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = text.replace("`", "").replace("*", "").replace("_", " ")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def extract_front_matter(markdown: str) -> tuple[dict[str, Any], str]:
@@ -202,6 +321,9 @@ def _remove_report_navigation(markdown: str) -> str:
                 heading_match = _HEADING_PATTERN.match(stripped)
                 if heading_match:
                     skipping = False
+                elif _REFERENCE_DEFINITION_PATTERN.match(stripped):
+                    result.append(line)
+                    continue
                 else:
                     continue
             if _NAVIGATION_HEADING_PATTERN.fullmatch(stripped):
@@ -427,12 +549,8 @@ def _replace_status_emoji_children(children: list[Token]) -> list[Token]:
                 text = Token("text", "", 0, level=child.level)
                 text.content = child.content[position : match.start()]
                 replaced.append(text)
-            symbol, semantic, color = _EMOJI_REPLACEMENTS[match.group(0)]
             indicator = Token("html_inline", "", 0, level=child.level)
-            indicator.content = (
-                f'<span class="status-indicator status-{semantic} status-{color}" '
-                f'aria-label="{semantic}" role="img">{symbol}</span>'
-            )
+            indicator.content = _status_badge(match.group(0))
             replaced.append(indicator)
             position = match.end()
         if position < len(child.content):
@@ -442,35 +560,100 @@ def _replace_status_emoji_children(children: list[Token]) -> list[Token]:
     return replaced
 
 
-def _break_long_table_code(html: str) -> str:
-    def break_cell(match: re.Match[str]) -> str:
-        cell = match.group(0)
+def _status_badge(emoji: str) -> str:
+    symbol, semantic, color = _EMOJI_REPLACEMENTS[emoji]
+    return (
+        f'<span class="ko-badge status-indicator status-{semantic} status-{color}" '
+        f'aria-label="{semantic}" role="img">{symbol}</span>'
+    )
 
-        def break_code(code_match: re.Match[str]) -> str:
-            code = code_match.group(0)
-            opening_end = code.index(">") + 1
-            closing_start = code.rfind("</")
-            if len(re.sub(r"<[^>]+>", "", code[opening_end:closing_start])) <= 16:
-                return code
-            return (
-                code[:opening_end]
-                + _CODE_BREAK_PATTERN.sub(r"\1<wbr>", code[opening_end:closing_start])
-                + code[closing_start:]
+
+def render_status_badges(text: str) -> Markup:
+    parts: list[Markup] = []
+    position = 0
+    for match in _STATUS_EMOJI_PATTERN.finditer(text):
+        parts.append(escape(text[position:match.start()]))
+        parts.append(Markup(_status_badge(match.group(0))))
+        position = match.end()
+    parts.append(escape(text[position:]))
+    return Markup("").join(parts)
+
+
+def _remove_appendix_link_section(tokens: list[Token]) -> None:
+    types = [
+        "heading_open", "inline", "heading_close", "bullet_list_open",
+        "list_item_open", "paragraph_open", "inline", "paragraph_close",
+        "list_item_close", "bullet_list_close",
+    ]
+    if len(tokens) < len(types):
+        return
+    section = tokens[-len(types):]
+    if (
+        [token.type for token in section] != types
+        or section[0].tag != "h2"
+        or _inline_text(section[1]).casefold() not in {"apêndice", "appendix"}
+    ):
+        return
+    item = section[6]
+    text = _inline_text(item)
+    links = [child.attrGet("href") for child in item.children or []
+             if child.type == "link_open"]
+    if re.fullmatch(
+        r"(?:apêndice|appendix):\s+\S+_appendix\.md",
+        text,
+        flags=re.IGNORECASE,
+    ) or (
+        re.match(r"^(?:apêndice|appendix):\s+", text, flags=re.IGNORECASE)
+        and len(links) == 1
+        and links[0] is not None
+        and re.search(r"_appendix\.md$", links[0], flags=re.IGNORECASE)
+    ):
+        del tokens[-len(types):]
+
+
+def _group_image_captions(tokens: list[Token]) -> None:
+    index = 0
+    while index + 5 < len(tokens):
+        group = tokens[index:index + 6]
+        if (
+            [token.type for token in group] == [
+                "paragraph_open", "inline", "paragraph_close",
+                "paragraph_open", "inline", "paragraph_close",
+            ]
+            and len(group[1].children or []) == 1
+            and group[1].children[0].type == "image"
+            and re.match(
+                r"^(?:legenda|legend|caption):",
+                _inline_text(group[4]),
+                flags=re.IGNORECASE,
             )
+        ):
+            opening = Token("figure_open", "figure", 1, block=True)
+            closing = Token("figure_close", "figure", -1, block=True)
+            tokens[index:index + 6] = [opening, *group, closing]
+            index += 8
+        else:
+            index += 1
 
-        chunks = re.split(
-            r"(<pre\b[^>]*>.*?</pre>)",
-            cell,
-            flags=re.IGNORECASE | re.DOTALL,
-        )
-        return "".join(
-            chunk
-            if chunk.lower().lstrip().startswith("<pre")
-            else _CODE_PATTERN.sub(break_code, chunk)
-            for chunk in chunks
+
+def _break_inline_code(html: str) -> str:
+    def break_code(match: re.Match[str]) -> str:
+        code = match.group(0)
+        opening_end = code.index(">") + 1
+        closing_start = code.rfind("</")
+        return (
+            code[:opening_end]
+            + _CODE_BREAK_PATTERN.sub(r"\1<wbr>", code[opening_end:closing_start])
+            + code[closing_start:]
         )
 
-    return _TABLE_CELL_PATTERN.sub(break_cell, html)
+    chunks = re.split(
+        r"(<pre\b[^>]*>.*?</pre>)", html, flags=re.IGNORECASE | re.DOTALL
+    )
+    return "".join(
+        chunk if index % 2 else _CODE_PATTERN.sub(break_code, chunk)
+        for index, chunk in enumerate(chunks)
+    )
 
 
 def _mark_seven_column_tables(html: str) -> str:

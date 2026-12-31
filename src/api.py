@@ -12,6 +12,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
+from pdf_generator.configuration import (
+    ConfigurationError,
+    ResolvedDocument,
+    resolve_document,
+)
 from src.pdf_report.models import RenderRequest
 from src.pdf_report.renderer import render_pdf
 from src.version_snapshot import (
@@ -46,12 +51,14 @@ async def _pdf_response(
     *,
     base_url: str | Path | None = None,
     disposition: str = "inline",
+    document: ResolvedDocument | None = None,
 ) -> Response:
     try:
         result = await asyncio.to_thread(
             render_pdf,
             request,
             base_url=base_url,
+            **({"document": document} if document else {}),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -128,10 +135,33 @@ def _snapshot_markdown(
             closing = text.find("\n---\n", 4)
             if closing != -1:
                 text = text[closing + 5 :]
-        reports.append(text.strip())
+        reports.append(text)
     combined = "\n\n".join(reports)
     (snapshot_path / "combined.md").write_text(combined, encoding="utf-8")
     return combined
+
+
+async def _resolve_document(
+    identifier: str | None = None, **lookup: str | None
+) -> ResolvedDocument | None:
+    try:
+        return await asyncio.to_thread(resolve_document, identifier, **lookup)
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422, detail="Metadados inválidos em documents.json"
+        ) from exc
+
+
+async def _document_pdf_response(document: ResolvedDocument) -> Response:
+    try:
+        request = RenderRequest(markdown="\n\n".join(document.reports))
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422, detail="Conteúdo inválido em documents.json"
+        ) from exc
+    return await _pdf_response(request, document=document)
 
 
 async def _render_snapshot_pdf(
@@ -139,6 +169,9 @@ async def _render_snapshot_pdf(
     authorization: str | None,
     document_id: str | None = None,
 ) -> Response:
+    document = await _resolve_document(document_id, version_id=version_id)
+    if document is not None:
+        return await _document_pdf_response(document)
     try:
         snapshot = await fetch_version_snapshot(
             CONFIGURATIONS_API_URL, version_id, authorization, document_id=document_id
@@ -226,6 +259,14 @@ async def get_report_pdf(
             status_code=400,
             detail="Informe exatamente um entre versionId e versionNumber",
         )
+    if version_id or version_number or not filename.lower().endswith(".md"):
+        document = await _resolve_document(
+            Path(filename).stem if filename.lower().endswith(".md") else filename,
+            version_id=version_id,
+            version_number=version_number,
+        )
+        if document is not None:
+            return await _document_pdf_response(document)
     if not filename.lower().endswith(".md") and not version_number and not version_id:
         return await _render_snapshot_pdf(
             filename, request.headers.get("Authorization")
@@ -253,17 +294,18 @@ async def get_report_pdf(
 
     report_path = _report_path(filename)
     if not report_path.is_file():
+        document = await _resolve_document(report_path.stem)
+        if document is not None:
+            return await _document_pdf_response(document)
         raise HTTPException(
             status_code=404, detail=f"Arquivo não encontrado: {filename}"
         )
     try:
-        markdown = report_path.read_text(encoding="utf-8")
+        markdown = await asyncio.to_thread(report_path.read_text, encoding="utf-8")
         appendix = report_path.with_name(f"{report_path.stem}_appendix.md")
         if appendix.is_file():
-            markdown = (
-                f"{markdown.rstrip()}\n\n"
-                f"{appendix.read_text(encoding='utf-8').lstrip()}"
-            )
+            appendix_text = await asyncio.to_thread(appendix.read_text, encoding="utf-8")
+            markdown = f"{markdown}\n\n{appendix_text}"
     except (OSError, UnicodeError) as exc:
         raise HTTPException(
             status_code=500, detail="Não foi possível ler o relatório"
@@ -271,4 +313,5 @@ async def get_report_pdf(
     return await _pdf_response(
         RenderRequest(markdown=markdown),
         base_url=report_path.parent,
+        document=await _resolve_document(report_path.stem, markdown=markdown),
     )

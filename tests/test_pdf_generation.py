@@ -138,7 +138,7 @@ def test_build_report_pdf_uses_default_logo(
     assert result == output.resolve()
     assert output.read_bytes().startswith(b"%PDF-")
     assert output.stat().st_size > 100
-    assert "data:image/svg+xml;base64," in rendered_html[0]
+    assert "data:image/png;base64," in rendered_html[0]
     assert '<div class="appendix-section">' in rendered_html[0]
     assert rendered_html[0].count('<div class="appendix-section">') == 1
 
@@ -217,7 +217,7 @@ def test_build_report_pdf_generates_complete_document_fallbacks(
     build_report_pdf(input_dir=reports, output=tmp_path / "fallback.pdf")
 
     html = rendered_html[0]
-    assert "Kubernetes &amp; OpenShift Technical Assessment Report" in html
+    assert "Red Hat OpenShift Technical Assessment Report" in html
     assert "kubeoptix-core-ai" in html
     assert "demo-prod" in html
     assert "Cluster Assessment" in html

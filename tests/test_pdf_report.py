@@ -14,7 +14,7 @@ from src import api
 from src.api import get_report, get_report_pdf, health, render, save_report
 from src.pdf_report.models import RenderRequest
 from src.pdf_report.renderer import render_pdf
-from src.version_snapshot import fetch_version_snapshot
+from src.version_snapshot import SnapshotComponent, fetch_version_snapshot
 
 
 PIXEL = (
@@ -22,6 +22,21 @@ PIXEL = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB"
     "AScY42YAAAAASUVORK5CYII="
 )
+
+
+def test_snapshot_markdown_preserves_indented_code_at_component_boundaries(
+    tmp_path: Path,
+) -> None:
+    report = b"    first: value\n"
+    appendix = b"    nested:\n      value: 1\n"
+    combined = api._snapshot_markdown(
+        tmp_path,
+        (
+            SnapshotComponent("report.md", "report", report, 0),
+            SnapshotComponent("appendix.md", "appendix", appendix, 0),
+        ),
+    )
+    assert combined == report.decode() + "\n\n" + appendix.decode()
 
 
 def test_render_pdf_preserves_markdown_tables_and_base64_images():
@@ -290,7 +305,7 @@ def test_dashboard_pdf_uses_document_scoped_version_archive(
         assert response.headers["content-type"] == "application/pdf"
         assert response.content.startswith(b"%PDF-")
         assert rendered_markdown == [
-            "# Historical report\n\n![Logo](assets/logo.png)\n\n# Historical appendix"
+            "# Historical report\n\n![Logo](assets/logo.png)\n\n\n# Historical appendix\n"
         ]
         assert requests == [version_path, f"{version_path}/manifest", f"{version_path}/archive"]
     else:
