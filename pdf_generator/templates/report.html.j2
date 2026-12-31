@@ -15,7 +15,7 @@
     'document_control': 'Controle do Documento',
     'authors': 'Autores',
     'name': 'Nome',
-    'role': 'Função',
+    'role': 'Cargo / Papel',
     'organization': 'Organização',
     'email': 'E-mail',
     'customer_list': 'Lista de Clientes',
@@ -24,11 +24,11 @@
     'company': 'Empresa',
     'contact': 'Contato',
     'environment': 'Ambiente',
-    'version_history': 'Histórico de Versão',
+    'version_history': 'Histórico de Versões',
     'version': 'Versão',
     'date': 'Data',
     'author': 'Autor',
-    'changes': 'Alterações',
+    'changes': 'Descrição',
     'toc': 'Sumário',
     'appendices': 'Apêndices',
     'version_label': 'Versão atual',
@@ -38,6 +38,11 @@
     'revision': 'Revisão',
     'engine_version': 'Versão do mecanismo',
     'snapshot_hash': 'Hash do snapshot',
+    'platform': 'Plataforma',
+    'openshift_version': 'Versão do OpenShift',
+    'project_manager': 'Gerente de Projeto',
+    'description': 'Descrição',
+    'customer': 'Cliente',
     'page': 'Página',
     'of': 'de',
     'confidential': 'Confidencial',
@@ -60,7 +65,7 @@
     'version': 'Version',
     'date': 'Date',
     'author': 'Author',
-    'changes': 'Changes',
+    'changes': 'Description',
     'toc': 'Table of Contents',
     'appendices': 'Appendices',
     'version_label': 'Current version',
@@ -70,6 +75,11 @@
     'revision': 'Revision',
     'engine_version': 'Engine version',
     'snapshot_hash': 'Snapshot hash',
+    'platform': 'Platform',
+    'openshift_version': 'OpenShift version',
+    'project_manager': 'Project Manager',
+    'description': 'Description',
+    'customer': 'Customer',
     'page': 'Page',
     'of': 'of',
     'confidential': 'Confidential',
@@ -79,7 +89,7 @@
     'document_control': 'Control del Documento',
     'authors': 'Autores',
     'name': 'Nombre',
-    'role': 'Función',
+    'role': 'Cargo / Rol',
     'organization': 'Organización',
     'email': 'Correo electrónico',
     'customer_list': 'Lista de Clientes',
@@ -92,7 +102,7 @@
     'version': 'Versión',
     'date': 'Fecha',
     'author': 'Autor',
-    'changes': 'Cambios',
+    'changes': 'Descripción',
     'toc': 'Tabla de Contenidos',
     'appendices': 'Apéndices',
     'version_label': 'Versión actual',
@@ -102,6 +112,11 @@
     'revision': 'Revisión',
     'engine_version': 'Versión del motor',
     'snapshot_hash': 'Hash de la instantánea',
+    'platform': 'Plataforma',
+    'openshift_version': 'Versión de OpenShift',
+    'project_manager': 'Director de Proyecto',
+    'description': 'Descripción',
+    'customer': 'Cliente',
     'page': 'Página',
     'of': 'de',
     'confidential': 'Confidencial',
@@ -111,7 +126,7 @@
     'document_control': 'Controllo del Documento',
     'authors': 'Autori',
     'name': 'Nome',
-    'role': 'Ruolo',
+    'role': 'Ruolo / Incarico',
     'organization': 'Organizzazione',
     'email': 'E-mail',
     'customer_list': 'Elenco Clienti',
@@ -124,7 +139,7 @@
     'version': 'Versione',
     'date': 'Data',
     'author': 'Autore',
-    'changes': 'Modifiche',
+    'changes': 'Descrizione',
     'toc': 'Sommario',
     'appendices': 'Appendici',
     'version_label': 'Versione corrente',
@@ -134,6 +149,11 @@
     'revision': 'Revisione',
     'engine_version': 'Versione del motore',
     'snapshot_hash': 'Hash istantanea',
+    'platform': 'Piattaforma',
+    'openshift_version': 'Versione di OpenShift',
+    'project_manager': 'Responsabile di Progetto',
+    'description': 'Descrizione',
+    'customer': 'Cliente',
     'page': 'Pagina',
     'of': 'di',
     'confidential': 'Riservato',
@@ -149,16 +169,39 @@
 {% set authors = metadata.authors or front_matter.get('authors') or [] %}
 {% set customers = metadata.customers or front_matter.get('customers') or [] %}
 {% set version_history = metadata.version_history or front_matter.get('version_history') or [] %}
-{% set current_version = metadata.revision or front_matter.get('revision') or (version_history[-1].version if version_history else version) %}
+{% set current_version = metadata.revision or front_matter.get('revision') or (version_history[-1].version if version_history else '') %}
 {% set cover_date = generated_date or front_matter.get('date') or (version_history[-1].date if version_history else '') %}
 {% set primary_author = author or ((authors[0].name if authors else '') if authors else (front_matter.get('author') or '')) %}
 {% set system_name = system or front_matter.get('system') or 'KubeOptix Reporter' %}
+{% set cover_customer = metadata.customer_name or (customers[0].company if customers else '') %}
 {% set logo = logo_url %}
+{% set short_snapshot_hash = snapshot_hash[:12] if snapshot_hash else '' %}
+{% macro format_report_cells(html) -%}
+  {%- set chunks = html.split('<td') -%}
+  {{- chunks[0] | safe -}}
+  {%- for chunk in chunks[1:] -%}
+    {%- set opening, separator, content = chunk.partition('>') -%}
+    {%- set text = content.partition('</td>')[0] | striptags | trim -%}
+    {%- if text | length > 16 -%}
+      {{- '<td class="long-cell"' | safe -}}
+    {%- elif text and text.split() | length == 1 -%}
+      {{- '<td class="compact-cell"' | safe -}}
+    {%- else -%}
+      {{- '<td' | safe -}}
+    {%- endif -%}
+    {{- (opening ~ separator ~ content) | safe -}}
+  {%- endfor -%}
+{%- endmacro %}
 <body>
+  <header class="page-running-header">
+    <img src="{{ logo }}" alt="">
+    <span>{{ report_title | status_badges }}</span>
+  </header>
+
   <section class="cover-page" aria-label="{{ report_title }}">
     <div class="cover-content">
       <header class="cover-header">
-        <img class="cover-logo" src="{{ logo }}" alt="KubeOptix">
+        <img class="cover-logo" src="{{ logo }}" alt="ShiftWise AI">
         <div class="cover-identification">
           <span class="classification-badge">{{ classification }}</span>
           {% if document_id %}<span class="document-id">{{ document_id }}</span>{% endif %}
@@ -166,11 +209,19 @@
       </header>
 
       <div class="cover-title-block">
-        <p class="cover-kicker">KubeOptix</p>
-        <h1 class="cover-title">{{ report_title }}</h1>
-        <p class="cover-subtitle">{{ report_subtitle }}</p>
+        <h1 class="cover-title">{{ report_title | status_badges }}</h1>
+        <p class="cover-subtitle">Red Hat OpenShift</p>
+        {% if cover_customer %}
+        <p class="cover-context"><strong>{{ labels.customer }}</strong> {{ cover_customer }}</p>
+        {% endif %}
+        {% if metadata.description or metadata.project_manager %}
+        <div class="cover-project-details">
+          {% if metadata.description %}<p><strong>{{ labels.description }}</strong> {{ metadata.description }}</p>{% endif %}
+          {% if metadata.project_manager %}<p><strong>{{ labels.project_manager }}</strong> {{ metadata.project_manager }}</p>{% endif %}
+        </div>
+        {% endif %}
         <span class="cover-running-classification">{{ classification }}</span>
-        <span class="cover-running-footer">{{ document_id or 'KubeOptix' }}{% if current_version %} · {{ labels.revision }} {{ current_version }}{% endif %}</span>
+        <span class="cover-running-brand">ShiftWise AI · KubeOptix{% if current_version %} · Rev {{ current_version }}{% endif %}</span>
         <span class="cover-running-page-label">{{ labels.page }}</span>
         <span class="cover-running-page-separator">{{ labels.of }}</span>
       </div>
@@ -178,7 +229,7 @@
       <footer class="cover-footer">
         <dl class="cover-summary">
           <div>
-            <dt>{{ labels.version_label }}</dt>
+            <dt>{{ labels.revision }}</dt>
             <dd>{{ current_version or labels.not_available }}</dd>
           </div>
           <div>
@@ -186,8 +237,18 @@
             <dd>{{ cover_date or labels.not_available }}</dd>
           </div>
           <div>
-            <dt>{{ labels.author }} / {{ labels.system }}</dt>
-            <dd>{{ primary_author or labels.not_available }} · {{ labels.generated_by }} {{ system_name }}{% if version %} · {{ labels.version }} {{ version }}{% endif %}</dd>
+            <dt>{{ labels.generated_by }} / {{ labels.version }}</dt>
+            <dd>{{ system_name }} · {{ version or labels.not_available }}</dd>
+          </div>
+          {% if metadata.openshift_version %}
+          <div>
+            <dt>{{ labels.openshift_version }}</dt>
+            <dd>{{ metadata.openshift_version }}</dd>
+          </div>
+          {% endif %}
+          <div>
+            <dt>{{ labels.snapshot_hash }}</dt>
+            <dd>{{ short_snapshot_hash or labels.not_available }}</dd>
           </div>
         </dl>
       </footer>
@@ -196,16 +257,19 @@
 
   <section class="governance-page document-section">
     <h1>{{ labels.document_control }}</h1>
+    <p class="document-control-subtitle">{{ report_subtitle }}</p>
 
     <section class="control-block">
       <h2>{{ labels.identification }}</h2>
       <table class="control-table document-identification-table">
+        <colgroup><col style="width: 30%"><col style="width: 70%"></colgroup>
         <tbody>
           <tr><th>{{ labels.report_id }}</th><td>{{ document_id or labels.not_available }}</td></tr>
           <tr><th>{{ labels.revision }}</th><td>{{ current_version or labels.not_available }}</td></tr>
+          <tr><th>{{ labels.customer }}</th><td>{{ cover_customer or '—' }}</td></tr>
+          <tr><th>{{ labels.project_manager }}</th><td>{{ metadata.project_manager or '—' }}</td></tr>
           <tr><th>{{ labels.namespace }}</th><td>{{ metadata.namespace or labels.not_available }}</td></tr>
-          <tr><th>{{ labels.date }}</th><td>{{ cover_date or labels.not_available }}</td></tr>
-          <tr><th>{{ labels.generated_by }}</th><td>{{ system_name }}{% if engine_version %} {{ engine_version }}{% endif %}</td></tr>
+          <tr><th>{{ labels.date }}</th><td>{{ metadata.generated_at or cover_date or labels.not_available }}</td></tr>
           <tr><th>{{ labels.snapshot_hash }}</th><td>{{ snapshot_hash or labels.not_available }}</td></tr>
         </tbody>
       </table>
@@ -214,11 +278,11 @@
     <section class="control-block">
       <h2>{{ labels.authors }}</h2>
       <table class="control-table authors-table">
+        <colgroup><col style="width: 25%"><col style="width: 25%"><col style="width: 50%"></colgroup>
         <thead>
           <tr>
             <th>{{ labels.name }}</th>
             <th>{{ labels.role }}</th>
-            <th>{{ labels.organization }}</th>
             <th>{{ labels.email }}</th>
           </tr>
         </thead>
@@ -227,11 +291,10 @@
           <tr>
             <td>{{ item.name or '' }}</td>
             <td>{{ item.role or '' }}</td>
-            <td>{{ item.organization or '' }}</td>
             <td>{{ item.email or '' }}</td>
           </tr>
           {% else %}
-          <tr><td class="empty-cell" colspan="4">{{ labels.not_available }}</td></tr>
+          <tr><td class="empty-cell" colspan="3">{{ labels.not_available }}</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -240,6 +303,7 @@
     <section class="control-block">
       <h2>{{ labels.customer_list }}</h2>
       <table class="control-table customers-table">
+        <colgroup><col style="width: 18%"><col style="width: 18%"><col style="width: 18%"><col style="width: 20%"><col style="width: 26%"></colgroup>
         <thead>
           <tr>
             <th>{{ labels.company }}</th>
@@ -268,6 +332,7 @@
     <section class="control-block">
       <h2>{{ labels.version_history }}</h2>
       <table class="control-table history-table">
+        <colgroup><col style="width: 13%"><col style="width: 17%"><col style="width: 23%"><col style="width: 47%"></colgroup>
         <thead>
           <tr>
             <th>{{ labels.version }}</th>
@@ -297,29 +362,29 @@
     <ol class="toc-list">
       {% for item in toc %}
       <li class="toc-item toc-level-{{ item.level }}">
-        <a class="toc-label" href="#{{ item.slug }}">{{ item.title }}</a>
-        <a class="toc-page-num" href="#{{ item.slug }}" aria-label="Page"></a>
+        <a class="toc-label" href="#{{ item.slug }}">{{ item.title | status_badges }}</a>
+        <a class="toc-page-num" href="#{{ item.slug }}" aria-label="{{ labels.page }}"></a>
       </li>
       {% endfor %}
     </ol>
   </nav>
 
   <main class="report-body">
-    {{ body | safe }}
+    {{ format_report_cells(body) }}
   </main>
 
   {% if appendices or appendix_body %}
   <section class="appendices">
     {% if appendix_body %}
-      <div class="appendix-section">
+      <section class="appendix-landscape">
         {{ appendix_body | safe }}
-      </div>
+      </section>
     {% else %}
       {% for item in appendices %}
-        <div class="appendix-section">
+        <section class="appendix-landscape">
           {% if item.title %}<h1>{{ item.title }}</h1>{% endif %}
           {{ (item.html or item) | safe }}
-        </div>
+        </section>
       {% endfor %}
     {% endif %}
   </section>

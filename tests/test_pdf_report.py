@@ -14,7 +14,7 @@ from src import api
 from src.api import get_report, get_report_pdf, health, render, save_report
 from src.pdf_report.models import RenderRequest
 from src.pdf_report.renderer import render_pdf
-from src.version_snapshot import fetch_version_snapshot
+from src.version_snapshot import SnapshotComponent, VersionSnapshot, fetch_version_snapshot
 
 
 PIXEL = (
@@ -22,6 +22,21 @@ PIXEL = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB"
     "AScY42YAAAAASUVORK5CYII="
 )
+
+
+def test_snapshot_markdown_preserves_indented_code_at_component_boundaries(
+    tmp_path: Path,
+) -> None:
+    report = b"    first: value\n"
+    appendix = b"    nested:\n      value: 1\n"
+    combined = api._snapshot_markdown(
+        tmp_path,
+        (
+            SnapshotComponent("report.md", "report", report, 0),
+            SnapshotComponent("appendix.md", "appendix", appendix, 0),
+        ),
+    )
+    assert combined == report.decode() + "\n\n" + appendix.decode()
 
 
 def test_render_pdf_preserves_markdown_tables_and_base64_images():
@@ -78,6 +93,92 @@ def test_api_endpoints_return_health_and_pdf():
     assert response.media_type == "application/pdf"
     assert response.body.startswith(b"%PDF-")
     assert response.headers["content-disposition"] == 'inline; filename="report.pdf"'
+
+
+@pytest.mark.parametrize("include", [True, False])
+def test_render_endpoint_filters_inline_appendix(
+    monkeypatch: pytest.MonkeyPatch, include: bool
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    captured: list[str] = []
+    original = renderer.HTML
+
+    def capture(*args: object, **kwargs: object):
+        captured.append(str(kwargs["string"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "HTML", capture)
+    response = TestClient(api.app).post(
+        "/render",
+        json={
+            "markdown": "# Report\n\n## 17. End\n\nExecutive\n\n# Appendix A\n\nRaw appendix\n",
+            "include_appendix": include,
+        },
+    )
+    assert response.status_code == 200
+    assert "Executive" in captured[-1]
+    assert ("Raw appendix" in captured[-1]) is include
+
+
+@pytest.mark.parametrize("include", [True, False])
+def test_snapshot_appendix_component_with_non_appendix_heading(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, include: bool
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    monkeypatch.setenv("KUBEOPTIX_CONFIG_DIR", str(tmp_path))
+
+    async def fetch(*args: object, **kwargs: object) -> VersionSnapshot:
+        return VersionSnapshot(
+            "remote", {},
+            (
+                SnapshotComponent("report.md", "report", b"# Report\n", 0),
+                SnapshotComponent("appendix.md", "appendix", b"# Raw data\n\nSnapshot appendix\n", 1),
+            ),
+        )
+
+    captured: list[str] = []
+    original = renderer.HTML
+
+    def capture(*args: object, **kwargs: object):
+        captured.append(str(kwargs["string"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(api, "fetch_version_snapshot", fetch)
+    monkeypatch.setattr(renderer, "HTML", capture)
+    response = TestClient(api.app).get(
+        "/report/pdf", params={"versionId": "remote", "include_appendix": str(include).lower()}
+    )
+    assert response.status_code == 200
+    assert ("Snapshot appendix" in captured[-1]) is include
+    assert ('<section class="appendix-landscape">' in captured[-1]) is include
+
+
+@pytest.mark.parametrize("include", [True, False])
+def test_legacy_file_appendix_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, include: bool
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    monkeypatch.setattr(api, "REPORTS_DIR", tmp_path)
+    monkeypatch.setenv("KUBEOPTIX_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "report.md").write_text("# Report\n", encoding="utf-8")
+    (tmp_path / "report_appendix.md").write_text("# Raw data\n\nFile appendix\n", encoding="utf-8")
+    captured: list[str] = []
+    original = renderer.HTML
+
+    def capture(*args: object, **kwargs: object):
+        captured.append(str(kwargs["string"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "HTML", capture)
+    response = TestClient(api.app).get(
+        "/report/report.md/pdf", params={"include_appendix": str(include).lower()}
+    )
+    assert response.status_code == 200
+    assert ("File appendix" in captured[-1]) is include
+    assert ('<section class="appendix-landscape">' in captured[-1]) is include
 
 
 class _Request:
@@ -273,10 +374,12 @@ def test_dashboard_pdf_uses_document_scoped_version_archive(
     rendered_markdown: list[str] = []
     real_render = api.render_pdf
 
-    def capture_render(request: RenderRequest, *, base_url: Path):
+    def capture_render(request: RenderRequest, *, base_url: Path, appendices=()):
         rendered_markdown.append(request.markdown)
         assert (base_url / "assets/logo.png").read_bytes() == files["assets/logo.png"]
-        return real_render(request, base_url=base_url)
+        if appendices:
+            assert appendices == ("# Historical appendix\n",)
+        return real_render(request, base_url=base_url, appendices=appendices)
 
     monkeypatch.setattr(api, "render_pdf", capture_render)
     response = TestClient(api.app).get(
@@ -290,7 +393,7 @@ def test_dashboard_pdf_uses_document_scoped_version_archive(
         assert response.headers["content-type"] == "application/pdf"
         assert response.content.startswith(b"%PDF-")
         assert rendered_markdown == [
-            "# Historical report\n\n![Logo](assets/logo.png)\n\n# Historical appendix"
+            "# Historical report\n\n![Logo](assets/logo.png)\n"
         ]
         assert requests == [version_path, f"{version_path}/manifest", f"{version_path}/archive"]
     else:

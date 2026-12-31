@@ -1,4 +1,6 @@
+import base64
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -158,7 +160,7 @@ def test_parser_optimizes_reference_image_and_sanitizes_html(
 
     assert f'src="{image.as_uri()}"' in parsed.html
     assert data_uri not in parsed.html
-    assert 'class="status-indicator status-critical status-red"' in parsed.html
+    assert 'class="ko-badge status-indicator status-critical status-red"' in parsed.html
     assert "/<wbr>" in parsed.html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in parsed.html
     assert parsed.toc[0].title == "🔴 Findings"
@@ -185,11 +187,185 @@ def test_parser_preserves_fenced_code_whitespace_without_word_breaks() -> None:
     assert "/<wbr>api" in parsed.html
 
 
+def test_navigation_cleanup_keeps_eof_image_references_and_code() -> None:
+    parsed = parse_markdown(
+        "![Chart][fig-chart]\n\n"
+        "```text\n### Navegação do relatório\n  untouched: /a-b\n```\n\n"
+        "### Navegação do relatório\n\n- [Item](#item)\n\n"
+        "[fig-chart]: data:image/png;base64,AAAA\n"
+    )
+    assert 'src="data:image/png;base64,AAAA"' in parsed.html
+    assert "### Navegação do relatório\n  untouched: /a-b\n" in parsed.html
+    assert "<wbr>" not in parsed.html
+
+
+def test_final_html_preserves_yaml_figures_badges_and_navigation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    rendered: list[str] = []
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            rendered.append(str(kwargs["string"]))
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            return b"%PDF"
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+    yaml = (
+        "kind: HorizontalPodAutoscaler\n"
+        "spec:\n"
+        "  behavior:\n"
+        "    scaleUp:\n"
+        "      policies:\n"
+        "        - type: Pods\n"
+        "          value: 1\n"
+    )
+    markdown = (
+        "# Report\n\n"
+        "### Navegação do relatório\n\n- [Item](#item)\n\n"
+        "## 🔴 Item\n\n"
+        "```yaml\n" + yaml + "```\n\n"
+        "Inline `/a:b`.\n\n"
+        "![Chart][fig-chart]\n\n"
+        "_*Legenda:* 🔴 🟠 🟡 🔵 🟢 ⚪_\n\n"
+        "| Probes |\n| --- |\n| 🟢 R·🟠 L·🟠 S |\n\n"
+        "_Legenda de probes: 🟢 configurada, 🟠 ausente._\n\n"
+        "## Apêndice\n\n- Apêndice: report_appendix.md\n\n"
+        "# Appendix A\n\n![Other][fig-other]\n\n"
+        "[fig-chart]: data:image/png;base64,AAAA\n"
+        "[fig-other]: data:image/png;base64,BBBB\n"
+    )
+    renderer.render_markdown_pdf(markdown)
+    html = rendered[0]
+    pre = html.split("<pre>", 1)[1].split("</pre>", 1)[0]
+    assert yaml in pre
+    assert "<wbr>" not in pre
+    assert "/<wbr>a:<wbr>b" in html
+    assert '<figure>\n<p><img src="data:image/png;base64,AAAA"' in html
+    assert "</p>\n<p><em><em>Legenda:" in html
+    assert "</p>\n</figure>" in html
+    assert 'src="data:image/png;base64,BBBB"' in html
+    for symbol, color in (("●", "red"), ("▲", "orange"), ("◆", "yellow"),
+                          ("■", "blue"), ("✔", "green"), ("○", "white")):
+        assert re.search(rf'class="ko-badge [^"]*status-{color}"[^>]*>{symbol}</span>', html)
+    assert not any(emoji in html for emoji in "🔴🟠🟡🔵🟢⚪")
+    assert "Navegação do relatório" not in html
+    assert "report_appendix.md" not in html
+    assert '<h2 id="apêndice">' not in html
+    assert not re.search(r'<main class="report-body">\s*<h1', html)
+
+
+def test_wide_png_and_caption_fit_together_in_page_layout() -> None:
+    from PIL import Image
+    from weasyprint import CSS, HTML
+    from weasyprint.formatting_structure.boxes import Box
+
+    image = BytesIO()
+    Image.new("RGB", (2400, 600), "white").save(image, format="PNG")
+    encoded = base64.b64encode(image.getvalue()).decode("ascii")
+    parsed = parse_markdown(
+        "![Chart][fig-chart]\n\n_*Legenda:* Chart_\n\n"
+        f"[fig-chart]: data:image/png;base64,{encoded}\n"
+    )
+    styles = Path(__file__).resolve().parents[1] / "pdf_generator/templates/styles.css"
+    document = HTML(string=parsed.html).render(stylesheets=[CSS(filename=styles)])
+
+    def boxes(box: Box) -> list[Box]:
+        return [box, *(item for child in getattr(box, "children", ())
+                       for item in boxes(child))]
+
+    page_boxes = [boxes(page._page_box) for page in document.pages]
+    figure_page, figure = next(
+        (index, box) for index, page in enumerate(page_boxes)
+        for box in page if box.element_tag == "figure"
+    )
+    image_page, image_box = next(
+        (index, box) for index, page in enumerate(page_boxes)
+        for box in page if box.element_tag == "img"
+    )
+    assert figure_page == image_page
+    assert image_box.position_x >= figure.position_x
+    assert image_box.position_x + image_box.width <= figure.position_x + figure.width + 0.01
+    assert figure.height > image_box.height
+
+
+@pytest.mark.parametrize("heading", ["Apêndice", "Appendix"])
+def test_appendix_link_is_removed_only_when_appendix_included(
+    monkeypatch: pytest.MonkeyPatch, heading: str
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    rendered: list[str] = []
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            rendered.append(str(kwargs["string"]))
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            return b"%PDF"
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+    report = f"# Report\n\n## {heading}\n\n- {heading}: report_appendix.md\n"
+    renderer.render_markdown_pdf(report)
+    renderer.render_markdown_pdf(report, appendices=("# Appendix A\n",))
+    renderer.render_markdown_pdf(
+        report + "- Another item\n", appendices=("# Appendix A\n",)
+    )
+    assert "report_appendix.md" in rendered[0]
+    assert "report_appendix.md" not in rendered[1]
+    assert "report_appendix.md" in rendered[2]
+
+
 @pytest.mark.parametrize(
-    ("language", "governance", "toc", "confidential", "page_label"),
+    (
+        "language",
+        "governance",
+        "toc",
+        "confidential",
+        "page_label",
+        "role",
+        "history",
+    ),
     [
-        ("en-US", "Document Control", "Table of Contents", "Confidential", "Page"),
-        ("pt-BR", "Controle do Documento", "Sumário", "Confidencial", "Página"),
+            (
+                "pt-BR",
+                "Controle do Documento",
+                "Sumário",
+                "Confidencial",
+                "Página",
+                "Cargo / Papel",
+                "Histórico de Versões",
+            ),
+            (
+                "en-US",
+                "Document Control",
+                "Table of Contents",
+                "Confidential",
+                "Page",
+                "Role",
+                "Version History",
+            ),
+            (
+                "es-ES",
+                "Control del Documento",
+                "Tabla de Contenidos",
+                "Confidencial",
+                "Página",
+                "Cargo / Rol",
+                "Historial de Versiones",
+            ),
+            (
+                "it-IT",
+                "Controllo del Documento",
+                "Sommario",
+                "Riservato",
+                "Pagina",
+                "Ruolo / Incarico",
+                "Cronologia delle Versioni",
+            ),
     ],
 )
 def test_complete_template_localizes_required_sections_and_metadata(
@@ -198,6 +374,8 @@ def test_complete_template_localizes_required_sections_and_metadata(
     toc: str,
     confidential: str,
     page_label: str,
+    role: str,
+    history: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import pdf_generator.renderer as renderer
@@ -237,6 +415,8 @@ def test_complete_template_localizes_required_sections_and_metadata(
     assert f">{toc}</h1>" in html
     assert confidential in html
     assert page_label in html
+    assert role in html
+    assert history in html
     assert "REP-123" in html
     assert "demo" in html
     assert "9.2" in html
@@ -245,8 +425,44 @@ def test_complete_template_localizes_required_sections_and_metadata(
     assert metadata.customers[0].company == "demo"
     assert '<main class="report-body">' in html
     assert not re.search(r'<main class="report-body">\s*<h1', html)
-    assert '<div class="appendix-section">' in html
+    assert '<section class="appendix-landscape">' in html
     assert '<table class="seven-column-table">' in html
+    assert "ShiftWise AI · KubeOptix · Rev" in html
+    assert "Red Hat OpenShift" in html
+    assert "cover-kicker" not in html
+
+
+def test_render_uses_logo_configured_in_configuration_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    logo = tmp_path / "system-logo.svg"
+    logo_content = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+        "<text>configured-logo</text></svg>"
+    ).encode()
+    logo.write_bytes(logo_content)
+    monkeypatch.setenv("KUBEOPTIX_CONFIG_DIR", str(tmp_path))
+
+    rendered_html: list[str] = []
+    original_html = renderer.HTML
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            rendered_html.append(str(kwargs["string"]))
+            self.delegate = original_html(*args, **kwargs)
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            return self.delegate.write_pdf(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+    renderer.render_markdown_pdf("# Assessment\n")
+
+    encoded_logo = base64.b64encode(logo_content).decode("ascii")
+    assert rendered_html[0].count(
+        f"data:image/svg+xml;base64,{encoded_logo}"
+    ) == 2
 
 
 def test_pdf_styles_keep_yaml_and_appendix_layout_requirements() -> None:
@@ -258,18 +474,112 @@ def test_pdf_styles_keep_yaml_and_appendix_layout_requirements() -> None:
     ).read_text(encoding="utf-8")
 
     assert "margin: 12mm 10mm 14mm 10mm;" in styles
-    assert "page: appendix_landscape;" in styles
+    assert "@page appendix_page {\n  size: A4 landscape;" in styles
+    assert "page: appendix_page;" in styles
     assert "table-layout: fixed;" in styles
     assert "font-size: 6.8pt;" in styles
     assert "white-space: pre-wrap;" in styles
+    for declaration in (
+        "border: 1px solid #E2E8F0;",
+        "border-left: 3px solid #2563EB;",
+        "background: #F8FAFC;",
+        "color: #0F172A;",
+        'font-family: "DejaVu Sans Mono", monospace;',
+        "font-size: 7.8pt;",
+        "tab-size: 2;",
+        "max-width: 100% !important;",
+        "height: auto !important;",
+        "max-height: 205mm;",
+        "margin: 8px auto;",
+        "margin: 0 2px;",
+    ):
+        assert declaration in styles
     assert "width: 6%;" in styles
-    assert "width: 16%;" in styles
+    assert "width: 15%;" in styles
     assert "width: 17%;" in styles
     assert "width: 24%;" in styles
-    assert "width: 21%;" in styles
+    assert "width: 19%;" in styles
     assert "width: 11%;" in styles
-    assert "width: 5%;" in styles
+    assert "width: 8%;" in styles
     assert "target-counter(attr(href), page)" in styles
+    for column, width in enumerate((6, 15, 17, 24, 19, 11, 8), 1):
+        assert re.search(
+            rf"\.appendix-landscape \.seven-column-table th:nth-child\({column}\),\s*"
+            rf"\.appendix-landscape \.seven-column-table td:nth-child\({column}\)\s*"
+            rf"\{{\s*width:\s*{width}%;",
+            styles,
+        )
+    assert re.search(
+        r"td:nth-child\(1\)\s*\{\s*width:\s*6%;\s*white-space:\s*nowrap;",
+        styles,
+    )
+
+
+def test_appendix_tables_render_on_landscape_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pdf_generator.renderer as renderer
+
+    rendered = []
+    markup: list[str] = []
+    original_html = renderer.HTML
+
+    class CapturingHTML:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            markup.append(str(kwargs["string"]))
+            self.delegate = original_html(*args, **kwargs)
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            document = self.delegate.render(*args, **kwargs)
+            rendered.append(document)
+            return document.write_pdf()
+
+    monkeypatch.setattr(renderer, "HTML", CapturingHTML)
+    seven = "| " + " | ".join(["Source ID", "Domain", "Resource", "Endpoint", "Path", "Freshness", "Finding"]) + " |\n"
+    six = "| " + " | ".join(["A"] * 6) + " |\n"
+    two = "| A | B |\n| --- | --- |\n| a | b |\n"
+    renderer.render_markdown_pdf(
+        "# Report\n\n## 17. End\n\nText\n",
+        appendices=(
+            "# Appendix A\n\n" + seven + "| " + " | ".join(["---"] * 7) + " |\n"
+            + "".join(
+                f"| S-{index:04d} | domain | resource | endpoint | path | fresh | finding |\n"
+                for index in range(1884, 1964)
+            ) + "\n"
+            + six + "| " + " | ".join(["---"] * 6) + " |\n"
+            + "| a | b | c | d | e | f |\n\n" + two,
+        ),
+    )
+    pages = rendered[0].pages
+    assert any(page.width < page.height for page in pages)
+    assert pages[-1].width == pytest.approx(297 * 96 / 25.4)
+    assert pages[-1].height == pytest.approx(210 * 96 / 25.4)
+    landscape = [page for page in pages if page.width > page.height]
+    assert len(landscape) <= 4
+    table = next(
+        box
+        for box in landscape[0]._page_box.descendants()
+        if box.__class__.__name__ == "TableBox"
+        and box.element.get("class") == "seven-column-table"
+    )
+    cells = [
+        box for box in table.descendants()
+        if box.__class__.__name__ == "TableCellBox" and box.element_tag == "th"
+    ][:7]
+    widths = [cell.border_width() for cell in cells]
+    assert len(widths) == 7
+    assert [width / sum(widths) for width in widths] == pytest.approx(
+        [0.06, 0.15, 0.17, 0.24, 0.19, 0.11, 0.08], abs=0.002
+    )
+    assert '<table class="seven-column-table">' in markup[0]
+    assert '<table class="six-column-table">' in markup[0]
+    styles = (renderer.TEMPLATE_DIR / "styles.css").read_text(encoding="utf-8")
+    assert re.search(
+        r"table:not\(\.six-column-table\):not\(\.seven-column-table\)\s*"
+        r"\{\s*table-layout:\s*auto;\s*font-size:\s*7\.5pt;",
+        styles,
+    )
+    assert "padding: 2.5px 4px;" in styles
 
 
 def _manifest_entry(

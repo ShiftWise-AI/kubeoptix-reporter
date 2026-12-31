@@ -4,7 +4,7 @@ from pathlib import Path
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
-DEFAULT_LOGO_PATH = Path("/app/assets/default-logo.svg")
+DEFAULT_LOGO_PATH = Path("/app/assets/default-logo.png")
 
 
 class Author(BaseModel):
@@ -24,7 +24,7 @@ class Customer(BaseModel):
 
 class VersionHistory(BaseModel):
     version: str = Field(min_length=1)
-    date: date
+    date: date | str
     author: str | None = None
     changes: str = Field(min_length=1)
 
@@ -58,6 +58,12 @@ class ReportMetadata(BaseModel):
         default=None, validation_alias=AliasChoices("document_id", "documentId")
     )
     classification: str | None = None
+    project_manager: str | None = None
+    description: str | None = None
+    openshift_version: str | None = None
+    customer_name: str | None = None
+    # Disables inferred placeholders when documents.json is authoritative.
+    from_configuration: bool = False
     logo_path: Path = Field(
         default=DEFAULT_LOGO_PATH,
         validation_alias=AliasChoices("logo_path", "logoPath"),

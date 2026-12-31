@@ -9,6 +9,7 @@ class RenderRequest(BaseModel):
     lang: Literal["pt-BR", "en-US", "es-ES", "it-IT"] | None = None
     report_id: str | None = Field(default=None, max_length=128)
     revision: str | None = Field(default=None, max_length=64)
+    include_appendix: bool = True
     logo_path: Path | None = None
     logo_bytes: bytes | None = Field(default=None, max_length=2_000_000)
     logo_base64: str | None = Field(default=None, max_length=2_666_667)
