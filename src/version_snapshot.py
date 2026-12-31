@@ -2,11 +2,13 @@ import base64
 from dataclasses import dataclass
 import hashlib
 import hmac
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 from typing import Any
 from urllib.parse import quote
+from zipfile import BadZipFile, ZipFile
 
 import httpx
 
@@ -301,26 +303,72 @@ async def fetch_version_snapshot(
     configurations_api_url: str,
     version_id: str,
     authorization: str | None = None,
+    *,
+    document_id: str | None = None,
 ) -> VersionSnapshot:
     normalized_version_id = version_id.strip()
     if not normalized_version_id:
         raise SnapshotContractError(400, "INVALID_VERSION_ID", "versionId inválido")
+    normalized_document_id = document_id.strip() if document_id is not None else None
+    if normalized_document_id == "":
+        raise SnapshotContractError(400, "INVALID_DOCUMENT_ID", "documentId inválido")
     headers = {"Authorization": authorization} if authorization else {}
     try:
         async with httpx.AsyncClient(
             base_url=configurations_api_url.rstrip("/"), timeout=10.0
         ) as client:
-            response = await client.get(
-                f"/versions/{quote(normalized_version_id, safe='')}/snapshot",
-                headers=headers,
+            version_path = (
+                f"/documents/{quote(normalized_document_id, safe='')}"
+                f"/versions/{quote(normalized_version_id, safe='')}"
+                if normalized_document_id is not None
+                else f"/versions/{quote(normalized_version_id, safe='')}/snapshot"
             )
+            response = await client.get(version_path, headers=headers)
             response.raise_for_status()
             payload = response.json()
             if not isinstance(payload, dict):
                 raise SnapshotContractError(
                     502, "INVALID_SNAPSHOT", "Resposta de snapshot inválida"
                 )
+            if normalized_document_id is not None:
+                manifest_response = await client.get(
+                    f"{version_path}/manifest", headers=headers
+                )
+                manifest_response.raise_for_status()
+                manifest = manifest_response.json()
+                if not isinstance(manifest, dict):
+                    raise SnapshotContractError(
+                        502, "INVALID_SNAPSHOT", "Resposta de manifesto inválida"
+                    )
+                if (
+                    payload.get("id") != normalized_version_id
+                    or payload.get("documentId") != normalized_document_id
+                    or manifest.get("versionId") != normalized_version_id
+                    or manifest.get("documentId") != normalized_document_id
+                ):
+                    raise SnapshotContractError(
+                        422, "INVALID_MANIFEST", "Snapshot não corresponde à versão"
+                    )
+                payload = {**payload, "manifest": manifest}
             metadata, version, raw_components = _snapshot_values(payload)
+            if normalized_document_id is not None:
+                archive_response = await client.get(
+                    f"{version_path}/archive",
+                    headers={
+                        **headers,
+                        "Accept": "application/octet-stream, application/zip",
+                    },
+                )
+                archive_response.raise_for_status()
+                with ZipFile(BytesIO(archive_response.content)) as archive:
+                    for component in raw_components:
+                        path = _component_path(component)
+                        try:
+                            component["content"] = archive.read(path)
+                        except KeyError as exc:
+                            raise SnapshotContractError(
+                                422, "INCOMPLETE_VERSION", f"Componente ausente: {path}"
+                            ) from exc
             components: list[SnapshotComponent] = []
             seen_paths: set[str] = set()
             for raw_component in raw_components:
@@ -395,7 +443,7 @@ async def fetch_version_snapshot(
         raise SnapshotContractError(
             503, "SNAPSHOT_UNAVAILABLE", "Snapshot de versão indisponível"
         ) from exc
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, BadZipFile) as exc:
         raise SnapshotContractError(
             502, "INVALID_SNAPSHOT", "Resposta de snapshot inválida"
         ) from exc

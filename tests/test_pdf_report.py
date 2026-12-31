@@ -1,7 +1,9 @@
 import asyncio
 import base64
 import hashlib
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -194,3 +196,111 @@ def test_fetch_version_snapshot_preserves_dashboard_version_contract(
     assert snapshot.metadata["locale"] == "pt-BR"
     assert snapshot.metadata["revision"] == "7"
     assert snapshot.components[0].content == markdown
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [None, "not_found", "missing_component", "checksum", "invalid_archive", "wrong_version"],
+)
+def test_dashboard_pdf_uses_document_scoped_version_archive(
+    monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    document_id = "document-42"
+    version_id = "version-42"
+    files = {
+        "report.md": b"# Historical report\n\n![Logo](assets/logo.png)\n",
+        "appendix.md": b"# Historical appendix\n",
+        "assets/logo.png": base64.b64decode(PIXEL.split(",", 1)[1]),
+    }
+    manifest = {
+        "versionId": version_id,
+        "documentId": document_id,
+        "versionLabel": "7.0",
+        "components": [
+            {
+                "type": kind,
+                "path": path,
+                "ordinal": 0,
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "sizeBytes": len(content),
+            }
+            for (path, content), kind in zip(
+                files.items(), ("report", "appendix", "asset")
+            )
+        ],
+    }
+    if failure == "missing_component":
+        del files["appendix.md"]
+    elif failure == "checksum":
+        files["report.md"] = b"# Incorrect content\n"
+    elif failure == "wrong_version":
+        manifest["versionId"] = "version-99"
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for path, content in files.items():
+            archive.writestr(path, content)
+    archive_bytes = buffer.getvalue()
+    if failure == "invalid_archive":
+        archive_bytes = b"Invalid ZIP"
+    requests: list[str] = []
+    version_path = f"/documents/{document_id}/versions/{version_id}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        assert request.headers["Authorization"] == "Bearer token"
+        if request.url.path == version_path:
+            if failure == "not_found":
+                return httpx.Response(404)
+            return httpx.Response(200, json={
+                "id": version_id,
+                "documentId": document_id,
+                "versionLabel": "7.0",
+                "metadata": {"title": "Historical assessment"},
+                "components": manifest["components"],
+            })
+        if request.url.path == f"{version_path}/manifest":
+            return httpx.Response(200, json=manifest)
+        assert request.url.path == f"{version_path}/archive"
+        assert request.headers["Accept"] == "application/octet-stream, application/zip"
+        return httpx.Response(200, content=archive_bytes)
+
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        return real_client(*args, **kwargs, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr("src.version_snapshot.httpx.AsyncClient", mock_client)
+    rendered_markdown: list[str] = []
+    real_render = api.render_pdf
+
+    def capture_render(request: RenderRequest, *, base_url: Path):
+        rendered_markdown.append(request.markdown)
+        assert (base_url / "assets/logo.png").read_bytes() == files["assets/logo.png"]
+        return real_render(request, base_url=base_url)
+
+    monkeypatch.setattr(api, "render_pdf", capture_render)
+    response = TestClient(api.app).get(
+        "/report/pdf",
+        params={"documentId": document_id, "versionId": version_id},
+        headers={"Authorization": "Bearer token"},
+    )
+
+    if failure is None:
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF-")
+        assert rendered_markdown == [
+            "# Historical report\n\n![Logo](assets/logo.png)\n\n# Historical appendix"
+        ]
+        assert requests == [version_path, f"{version_path}/manifest", f"{version_path}/archive"]
+    else:
+        expected_status, expected_code = {
+            "not_found": (404, "VERSION_NOT_FOUND"),
+            "missing_component": (422, "INCOMPLETE_VERSION"),
+            "checksum": (422, "CHECKSUM_MISMATCH"),
+            "invalid_archive": (502, "INVALID_SNAPSHOT"),
+            "wrong_version": (422, "INVALID_MANIFEST"),
+        }[failure]
+        assert response.status_code == expected_status
+        assert response.json()["detail"]["code"] == expected_code
+        assert not rendered_markdown

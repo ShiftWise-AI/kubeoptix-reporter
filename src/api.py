@@ -137,10 +137,11 @@ def _snapshot_markdown(
 async def _render_snapshot_pdf(
     version_id: str,
     authorization: str | None,
+    document_id: str | None = None,
 ) -> Response:
     try:
         snapshot = await fetch_version_snapshot(
-            CONFIGURATIONS_API_URL, version_id, authorization
+            CONFIGURATIONS_API_URL, version_id, authorization, document_id=document_id
         )
     except SnapshotContractError as exc:
         raise HTTPException(
@@ -180,9 +181,10 @@ async def _render_snapshot_pdf(
 async def get_report_pdf_by_version(
     request: Request,
     version_id: str = Query(..., alias="versionId"),
+    document_id: str | None = Query(None, alias="documentId"),
 ) -> Response:
     return await _render_snapshot_pdf(
-        version_id, request.headers.get("Authorization")
+        version_id, request.headers.get("Authorization"), document_id
     )
 
 

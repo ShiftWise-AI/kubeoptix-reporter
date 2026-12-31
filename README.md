@@ -39,7 +39,7 @@ KubeOptix Reporter is a FastAPI service that stores Markdown reports and generat
 
 ## Architecture & Ecosystem Role
 
-The Dashboard sends PDF requests to Reporter with an immutable `versionId`. Reporter retrieves one aggregate snapshot/manifest from Configurations, verifies every component, and renders the PDF without consulting current report files or metadata.
+The Dashboard sends PDF requests to Reporter with immutable `documentId` and `versionId` values. Reporter retrieves the version metadata, manifest, and archive from Configurations' `/documents/{documentId}/versions/{versionId}` endpoints, verifies every component, and renders the PDF without consulting current report files or metadata. Version-only requests retain the aggregate snapshot contract for compatibility.
 
 ```mermaid
 flowchart LR
@@ -159,6 +159,10 @@ Supported locales are `pt-BR`, `en-US`, `es-ES`, and `it-IT`. Request values ove
   immutable snapshot retrieved from Configurations. An incoming `Authorization`
   header is forwarded only to the Configurations service and its same-origin
   component URLs.
+- `GET /report/pdf?documentId=...&versionId=...` renders a document-scoped
+  immutable version using its metadata, manifest, and ZIP archive. This is the
+  Dashboard version history contract; a missing version fails explicitly rather
+  than exporting the current report.
 
 ### Report localization (i18n)
 
