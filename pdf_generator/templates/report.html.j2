@@ -29,7 +29,7 @@
     'date': 'Data',
     'author': 'Autor',
     'changes': 'Descrição',
-    'toc': 'Sumário',
+    'toc': 'Índice',
     'appendices': 'Apêndices',
     'version_label': 'Versão atual',
     'system': 'Sistema',
@@ -103,7 +103,7 @@
     'date': 'Fecha',
     'author': 'Autor',
     'changes': 'Descripción',
-    'toc': 'Tabla de Contenidos',
+    'toc': 'Índice',
     'appendices': 'Apéndices',
     'version_label': 'Versión actual',
     'system': 'Sistema',
@@ -140,7 +140,7 @@
     'date': 'Data',
     'author': 'Autore',
     'changes': 'Descrizione',
-    'toc': 'Sommario',
+    'toc': 'Indice',
     'appendices': 'Appendici',
     'version_label': 'Versione corrente',
     'system': 'Sistema',
@@ -176,6 +176,22 @@
 {% set cover_customer = metadata.customer_name or (customers[0].company if customers else '') %}
 {% set logo = logo_url %}
 {% set short_snapshot_hash = snapshot_hash[:12] if snapshot_hash else '' %}
+{% macro format_report_cells(html) -%}
+  {%- set chunks = html.split('<td') -%}
+  {{- chunks[0] | safe -}}
+  {%- for chunk in chunks[1:] -%}
+    {%- set opening, separator, content = chunk.partition('>') -%}
+    {%- set text = content.partition('</td>')[0] | striptags | trim -%}
+    {%- if text | length > 16 -%}
+      {{- '<td class="long-cell"' | safe -}}
+    {%- elif text and text.split() | length == 1 -%}
+      {{- '<td class="compact-cell"' | safe -}}
+    {%- else -%}
+      {{- '<td' | safe -}}
+    {%- endif -%}
+    {{- (opening ~ separator ~ content) | safe -}}
+  {%- endfor -%}
+{%- endmacro %}
 <body>
   <header class="page-running-header">
     <img src="{{ logo }}" alt="">
@@ -246,6 +262,7 @@
     <section class="control-block">
       <h2>{{ labels.identification }}</h2>
       <table class="control-table document-identification-table">
+        <colgroup><col style="width: 30%"><col style="width: 70%"></colgroup>
         <tbody>
           <tr><th>{{ labels.report_id }}</th><td>{{ document_id or labels.not_available }}</td></tr>
           <tr><th>{{ labels.revision }}</th><td>{{ current_version or labels.not_available }}</td></tr>
@@ -261,6 +278,7 @@
     <section class="control-block">
       <h2>{{ labels.authors }}</h2>
       <table class="control-table authors-table">
+        <colgroup><col style="width: 25%"><col style="width: 25%"><col style="width: 50%"></colgroup>
         <thead>
           <tr>
             <th>{{ labels.name }}</th>
@@ -285,6 +303,7 @@
     <section class="control-block">
       <h2>{{ labels.customer_list }}</h2>
       <table class="control-table customers-table">
+        <colgroup><col style="width: 18%"><col style="width: 18%"><col style="width: 18%"><col style="width: 20%"><col style="width: 26%"></colgroup>
         <thead>
           <tr>
             <th>{{ labels.company }}</th>
@@ -313,6 +332,7 @@
     <section class="control-block">
       <h2>{{ labels.version_history }}</h2>
       <table class="control-table history-table">
+        <colgroup><col style="width: 13%"><col style="width: 17%"><col style="width: 23%"><col style="width: 47%"></colgroup>
         <thead>
           <tr>
             <th>{{ labels.version }}</th>
@@ -343,14 +363,14 @@
       {% for item in toc %}
       <li class="toc-item toc-level-{{ item.level }}">
         <a class="toc-label" href="#{{ item.slug }}">{{ item.title | status_badges }}</a>
-        <a class="toc-page-num" href="#{{ item.slug }}" aria-label="Page"></a>
+        <a class="toc-page-num" href="#{{ item.slug }}" aria-label="{{ labels.page }}"></a>
       </li>
       {% endfor %}
     </ol>
   </nav>
 
   <main class="report-body">
-    {{ body | safe }}
+    {{ format_report_cells(body) }}
   </main>
 
   {% if appendices or appendix_body %}
