@@ -87,6 +87,16 @@ def test_release_configures_identity_before_reserving_version():
         assert step["if"] == "steps.published.outputs.current == 'true'"
 
 
+def test_operator_checkout_has_full_history_for_grouped_update():
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/ci-release.yml").read_text())
+    steps = workflow["jobs"]["release"]["steps"]
+    checkout = next(step for step in steps if step.get("name") == "Check out Operator develop for the grouped update PR")
+    assert checkout["with"]["repository"] == "ShiftWise-AI/kubeoptix-operator"
+    assert checkout["with"]["ref"] == "develop"
+    assert checkout["with"]["fetch-depth"] == 0
+
+
 def test_next_version_increments_highest_semver_tag():
     assert next_version(["1.0.5", "1.0.3"]) == "1.0.6"
 
