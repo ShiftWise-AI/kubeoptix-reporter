@@ -36,7 +36,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" -shellcheck= -ignore '^unexpected key "queue" for "concurrency" section\.' .github/workflows/*.yml
           grep -Fqx '      queue: max' .github/workflows/ci-release.yml
       - name: Install test dependencies
-        run: python -m pip install -r requeriments.txt -r requirements-dev.txt
+        run: python -m pip install '.[test]'
       - run: python -m pytest tests
       - name: Scan source and secrets
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
@@ -132,7 +132,7 @@ jobs:
         run: python scripts/ci_pipeline.py reserve --source "$SOURCE"
       - name: Test exact versioned source
         run: |
-          python -m pip install -r requeriments.txt -r requirements-dev.txt
+          python -m pip install '.[test]'
           python -m pytest tests
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9

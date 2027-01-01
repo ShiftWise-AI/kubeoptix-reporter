@@ -43,6 +43,7 @@ scalePolicy:
 podEnv:
   TZ: America/Sao_Paulo
   LOG_LEVEL: INFO
+  CONFIGURATIONS_API_URL: http://configurations-api:8000
 
 persistence:
   enabled: true
